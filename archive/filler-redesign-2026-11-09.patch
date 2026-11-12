@@ -1,0 +1,504 @@
+--- a/hub/filler.py
++++ b/hub/filler.py
+@@ -1,5 +1,7 @@
+-"""Keep idle Gemini quota busy: when the worker has nothing to do and Gemini
+-still has quota above the reserve, queue useful work, most valuable first.
++"""Spend a little idle Gemini quota on useful work, carefully: at most
++DAILY_BUDGET tasks a day, one at a time with a random 2-6 minute gap, only
++between 01:00 and 06:00 WIB, on a low-thinking flash model. Two 401/403s from
++different Antigravity accounts within 30 minutes pause it for 12 hours.
+ 
+ Sources in priority order: new job postings (match score, brief, cover
+ letter), new commits in the owner's public GitHub repos (review), unread
+@@ -11,6 +13,7 @@
+ 
+ import json
+ import logging
++import random
+ import re
+ import time
+ import urllib.parse
+@@ -20,13 +23,19 @@
+ 
+ import practice
+ from digest import load_env
+-from hub import tasks
+-from hub.collectors.common import ro
++from hub import llm, notify, tasks
++from hub.collectors.common import WIB, ro
+ 
+ CHAIN = "gemini"
+ RESERVE = 20            # percent of Gemini quota kept for interactive use
+-MAX_QUEUED = 3          # filler never queues more than this ahead of the worker
+-FILL_EVERY = 120        # seconds between fill attempts while the worker is idle
++FILL_EVERY = 60         # seconds between filler checks while the worker is idle
++DAILY_BUDGET = 40       # fill tasks per WIB day, whatever their outcome
++GAP_SECONDS = (120, 360)  # random wait before each task: no back-to-back bursts
++WINDOW_HOURS = (1, 6)   # WIB, start inclusive, end exclusive
++BREAKER_WINDOW = timedelta(minutes=30)
++BREAKER_ACCOUNTS = 2    # distinct Antigravity accounts answering 401/403
++BREAKER_PAUSE = timedelta(hours=12)
++STATE_PATH = tasks.DB_PATH.with_name("filler-state.json")
+ JOB_DAYS = 14
+ QUESTION_BANK_MAX = 300  # unasked questions waiting in the /soal bank
+ QUOTA_MAX_AGE = timedelta(minutes=30)  # hub-status refreshes every 15 minutes
+@@ -46,14 +55,73 @@
+     return str(read_env().get("FILLER_ENABLED", "1")).strip() != "0"
+ 
+ 
+-def cancel_queued(db, now: datetime | None = None) -> int:
+-    """Cancel every filler task still waiting, so a disabled filler leaves nothing to run."""
+-    cur = db.execute("UPDATE tasks SET status = 'cancelled', error = 'filler dimatikan', finished_at = ? "
+-                     "WHERE kind LIKE 'fill.%' AND status = 'queued'", (tasks.iso(now or tasks.utcnow()),))
++def cancel_queued(db, now: datetime | None = None, reason: str = "filler dimatikan") -> int:
++    """Cancel every filler task still waiting, so a stopped filler leaves nothing to run."""
++    cur = db.execute("UPDATE tasks SET status = 'cancelled', error = ?, finished_at = ? "
++                     "WHERE kind LIKE 'fill.%' AND status = 'queued'", (reason, tasks.iso(now or tasks.utcnow())))
+     db.commit()
+     return cur.rowcount
+ 
+ 
++def in_window(now: datetime) -> bool:
++    return WINDOW_HOURS[0] <= now.astimezone(WIB).hour < WINDOW_HOURS[1]
++
++
++def paused_until(path=None) -> datetime | None:
++    try:
++        return datetime.fromisoformat(json.loads((path or STATE_PATH).read_text())["paused_until"])
++    except (OSError, KeyError, TypeError, ValueError):
++        return None
++
++
++def may_run(now: datetime, path=None) -> tuple:
++    """(allowed, reason). Checked before queueing and again before running a fill task."""
++    if not enabled():
++        return False, "filler dimatikan"
++    if not in_window(now):
++        return False, "di luar jam 01:00-06:00 WIB"
++    until = paused_until(path)
++    if until and now < until:
++        return False, f"circuit breaker sampai {until.astimezone(WIB):%d/%m %H:%M} WIB"
++    return True, ""
++
++
++def auth_failures(router_db, now: datetime, models=None) -> set:
++    """Antigravity accounts that answered 401/403 on the filler's models within BREAKER_WINDOW, from any
++    caller. Other models are ignored: a pro model the plan lacks fans one request out into a 403 per account."""
++    models = models or [m.split("/", 1)[-1] for m in llm.load_chains()[CHAIN]]
++    since = (now - BREAKER_WINDOW).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
++    with closing(ro(router_db)) as db:
++        rows = db.execute("SELECT connectionId, data FROM requestDetails WHERE provider = 'antigravity' "
++                          f"AND status = 'error' AND timestamp >= ? AND model IN ({','.join('?' * len(models))})",
++                          (since, *models)).fetchall()
++    bad = set()
++    for conn_id, data in rows:
++        try:
++            status = (json.loads(data).get("response") or {}).get("status")
++        except (TypeError, ValueError):
++            continue
++        if status in (401, 403):
++            bad.add(conn_id)
++    return bad
++
++
++def trip(db, env: dict, now: datetime, accounts: int, path=None) -> None:
++    until = now + BREAKER_PAUSE
++    (path or STATE_PATH).write_text(json.dumps({"paused_until": until.isoformat(), "accounts": accounts}))
++    cancel_queued(db, now, "circuit breaker")
++    log.warning("filler berhenti sampai %s: %d akun Antigravity 401/403", until.isoformat(), accounts)
++    notify.publish(env, "alerts", "Filler Gemini berhenti 12 jam",
++                   f"{accounts} akun Antigravity menjawab 401/403 dalam 30 menit. "
++                   f"Filler jalan lagi setelah {until.astimezone(WIB):%d/%m %H:%M} WIB.", priority="high")
++
++
++def used_today(db, now: datetime) -> int:
++    start = now.astimezone(WIB).replace(hour=0, minute=0, second=0, microsecond=0)
++    return db.execute("SELECT COUNT(*) FROM tasks WHERE kind LIKE 'fill.%' AND status != 'cancelled' "
++                      "AND created_at >= ?", (tasks.iso(start),)).fetchone()[0]
++
++
+ def has_room(quota, now: datetime) -> bool:
+     """True when a fresh reading puts every known Gemini window above the reserve.
+     Unknown or stale quota means no: better idle than spend the interactive reserve."""
+@@ -150,13 +218,26 @@
+             for i in range(min(room, needed))]
+ 
+ 
+-def fill(db, ctx: dict, now: datetime | None = None, quota="fetch") -> int:
+-    """Queue up to MAX_QUEUED tasks when Gemini has room; returns how many were added."""
++def fill(db, ctx: dict, now: datetime | None = None, quota="fetch", state_path=None) -> int:
++    """Queue at most one task, after a random gap; returns how many were added (0 or 1)."""
+     now = now or tasks.utcnow()
+-    if not enabled():
+-        cancelled = cancel_queued(db, now)
++    allowed, reason = may_run(now, state_path)
++    if not allowed:
++        cancelled = cancel_queued(db, now, reason)
+         if cancelled:
+-            log.info("filler dimatikan: %d tugas dibatalkan", cancelled)
++            log.info("filler: %d tugas dibatalkan (%s)", cancelled, reason)
++        return 0
++    if db.execute("SELECT 1 FROM tasks WHERE kind LIKE 'fill.%' AND status IN ('queued', 'running')").fetchone():
++        return 0  # one at a time: the next one is queued only after this one ends
++    if used_today(db, now) >= DAILY_BUDGET:
++        return 0
++    try:
++        bad = auth_failures(ctx["router_db"], now)
++    except Exception as err:  # cannot see 9router errors: do not run blind
++        log.warning("filler: log 9router tidak terbaca: %s", err)
++        return 0
++    if len(bad) >= BREAKER_ACCOUNTS:
++        trip(db, ctx["env"], now, len(bad), state_path)
+         return 0
+     if quota == "fetch":
+         try:
+@@ -166,20 +247,17 @@
+             return 0
+     if not has_room(quota, now):
+         return 0
+-    needed = MAX_QUEUED - tasks.counts(db, now)["queued"]
+-    if needed <= 0:
+-        return 0
+-    queued_questions = db.execute(
+-        "SELECT COUNT(*) FROM tasks WHERE kind = 'fill.question' AND status IN ('queued', 'running')").fetchone()[0]
+     with closing(ro(ctx["state_db"])) as state:
+         fresh = [c for c in job_candidates(state, now) + github_candidates(ctx["env"], now) + read_candidates(state)
+-                 if not _known(db, c[2])][:needed]
+-        fresh += question_candidates(state, queued_questions, needed - len(fresh))
+-    for kind, payload, dedup in fresh:
+-        tasks.enqueue(db, kind, dict(payload, notify=False), chain=CHAIN, dedup_key=dedup, now=now)
+-    if fresh:
+-        log.info("filler: %d tugas ditambahkan (%s)", len(fresh), ", ".join(k for k, _, _ in fresh))
+-    return len(fresh)
++                 if not _known(db, c[2])][:1]
++        fresh = fresh or question_candidates(state, 0, 1)
++    if not fresh:
++        return 0
++    kind, payload, dedup = fresh[0]
++    run_after = now + timedelta(seconds=random.randint(*GAP_SECONDS))
++    tasks.enqueue(db, kind, dict(payload, notify=False), chain=CHAIN, dedup_key=dedup, now=now, run_after=run_after)
++    log.info("filler: %s dijadwalkan %s", kind, run_after.astimezone(WIB).strftime("%H:%M:%S"))
++    return 1
+ 
+ 
+ def summary(db, since: datetime) -> str | None:
+--- a/hub/fillwork.py
++++ b/hub/fillwork.py
+@@ -14,10 +14,12 @@
+ from hub import llm
+ 
+ DIFF_CHARS = 15000
++MAX_TOKENS = 1500
+ 
+ 
+ def _ask(task: dict, ctx: dict, prompt: str) -> tuple:
+-    return llm.chat(task["chain"], [{"role": "user", "content": prompt}], ctx.get("cfg", {}))
++    cfg = dict(ctx.get("cfg", {}), max_tokens=MAX_TOKENS)  # cap output: filler answers are short
++    return llm.chat(task["chain"], [{"role": "user", "content": prompt}], cfg)
+ 
+ 
+ def job(task: dict, ctx: dict) -> tuple:
+--- a/hub/llm.py
++++ b/hub/llm.py
+@@ -32,7 +32,8 @@
+ def _call(model: str, messages: list, cfg: dict) -> str:
+     url = cfg.get("base_url", "http://127.0.0.1:20128/v1").rstrip("/") + "/chat/completions"
+     req = urllib.request.Request(
+-        url, data=json.dumps({"model": model, "stream": False, "messages": messages}).encode(),
++        url, data=json.dumps({"model": model, "stream": False, "messages": messages,
++                              **({"max_tokens": cfg["max_tokens"]} if cfg.get("max_tokens") else {})}).encode(),
+         headers={"Content-Type": "application/json", "Authorization": f"Bearer {cfg.get('api_key', '')}"})
+     with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+         data = json.loads(resp.read().decode("utf-8", "replace"))
+--- a/hub/models.json
++++ b/hub/models.json
+@@ -2,5 +2,5 @@
+   "bulk": ["ag/gpt-oss-120b-medium", "ag/claude-sonnet-4-6", "ag/gemini-3.8-flash"],
+   "fast": ["ag/gemini-3.8-flash-high", "ag/gemini-3.8-flash", "cx/gpt-6-luna"],
+   "heavy": ["ag/gemini-3.1-pro-high", "ag/gemini-3.8-flash-high", "cx/gpt-6.1-sol", "cx/gpt-6-luna"],
+-  "gemini": ["ag/gemini-3.8-flash-high", "ag/gemini-3.8-flash", "ag/gemini-3.7-flash-high"]
++  "gemini": ["ag/gemini-3.8-flash-low", "ag/gemini-3.6-flash-low"]
+ }
+--- a/hub/tasks.py
++++ b/hub/tasks.py
+@@ -53,7 +53,8 @@
+ 
+ 
+ def enqueue(db: sqlite3.Connection, kind: str, payload: dict, chain: str = "fast",
+-            dedup_key: str | None = None, now: datetime | None = None) -> int:
++            dedup_key: str | None = None, now: datetime | None = None,
++            run_after: datetime | None = None) -> int:
+     if dedup_key:
+         row = db.execute("SELECT id FROM tasks WHERE dedup_key = ?", (dedup_key,)).fetchone()
+         if row:
+@@ -62,7 +63,8 @@
+     cur = db.execute(
+         "INSERT INTO tasks (kind, payload, chain, dedup_key, status, run_after, created_at) "
+         "VALUES (?, ?, ?, ?, 'queued', ?, ?)",
+-        (kind, json.dumps(payload, ensure_ascii=False), chain, dedup_key, stamp, stamp))
++        (kind, json.dumps(payload, ensure_ascii=False), chain, dedup_key,
++         iso(run_after) if run_after else stamp, stamp))
+     db.commit()
+     return cur.lastrowid
+ 
+--- a/hub/worker.py
++++ b/hub/worker.py
+@@ -5,6 +5,7 @@
+ import logging
+ import time
+ from datetime import datetime
++from pathlib import Path
+ 
+ from digest import DB_PATH, REPORT_DIR, load_env, model_config
+ from hub import filler, notify, tasks
+@@ -23,9 +24,10 @@
+     task = tasks.claim(db, now)
+     if task is None:
+         return False
+-    if task["kind"].startswith("fill.") and not filler.enabled():  # kill switch flipped while queued
+-        tasks.cancel(db, task["id"], "filler dimatikan", now)
+-        filler.cancel_queued(db, now)
++    allowed, reason = filler.may_run(now or tasks.utcnow()) if task["kind"].startswith("fill.") else (True, "")
++    if not allowed:  # switched off, window closed or breaker tripped while it waited
++        tasks.cancel(db, task["id"], reason, now)
++        filler.cancel_queued(db, now, reason)
+         return True
+     title = task["payload"].get("title") or task["kind"]
+     handler = HANDLERS.get(task["kind"])
+@@ -50,7 +52,8 @@
+     logging.basicConfig(filename=REPORT_DIR / "hub-worker.log", level=logging.INFO,
+                         format="[%(asctime)s] %(levelname)s %(name)s %(message)s")
+     env = load_env()
+-    ctx = {"env": env, "cfg": model_config(env), "state_db": DB_PATH}
++    ctx = {"env": env, "cfg": model_config(env), "state_db": DB_PATH,
++           "router_db": Path.home() / "9router" / "data" / "db" / "data.sqlite"}
+     db = tasks.connect()
+     log.info("worker jalan, %d tugas dikembalikan ke antrean", tasks.requeue_running(db))
+     last_fill = 0.0
+@@ -59,8 +62,7 @@
+             if not run_once(db, ctx):
+                 if time.monotonic() - last_fill >= filler.FILL_EVERY:
+                     last_fill = time.monotonic()  # set first: a crashing fill waits the full interval
+-                    if filler.fill(db, ctx):
+-                        last_fill = 0.0  # work was found: refill as soon as the queue drains
++                    filler.fill(db, ctx)
+                 time.sleep(POLL_SECONDS)
+         except Exception:
+             log.exception("worker loop error")
+--- a/test_hub_filler.py
++++ b/test_hub_filler.py
+@@ -1,7 +1,9 @@
+ """Gemini quota filler: when to add work, what to add first, and the fill.* handlers."""
++import json
+ import sqlite3
+ import tempfile
+ import unittest
++from contextlib import closing
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from unittest import mock
+@@ -67,13 +69,32 @@
+             self.assertEqual(filler.fill(tasks.connect(":memory:"), {"env": {}}, NOW), 0)
+ 
+ 
++NIGHT = datetime(2026, 11, 9, 19, 30, tzinfo=timezone.utc)  # 02:30 WIB, inside the 01:00-06:00 window
++NIGHT_ROOM = dict(ROOM, at=(NIGHT - timedelta(minutes=5)).isoformat())
++
++
++def router_db(path: Path, errors=()) -> Path:
++    """Minimal 9router DB: errors are (connection id, http status, minutes before NIGHT[, model])."""
++    with closing(sqlite3.connect(str(path))) as db:
++        db.execute("CREATE TABLE requestDetails (id TEXT, timestamp TEXT, provider TEXT, model TEXT, "
++                   "connectionId TEXT, status TEXT, data TEXT)")
++        for i, (conn, code, ago, *model) in enumerate(errors):
++            ts = (NIGHT - timedelta(minutes=ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
++            db.execute("INSERT INTO requestDetails VALUES (?, ?, 'antigravity', ?, ?, 'error', ?)",
++                       (str(i), ts, (model or ["gemini-3.8-flash-low"])[0], conn, json.dumps({"response": {"status": code}})))
++        db.commit()
++    return path
++
++
+ class Fill(unittest.TestCase):
+     def setUp(self):
+         self.tmp = tempfile.TemporaryDirectory()
+-        self.state_path = Path(self.tmp.name) / "state.sqlite"
++        base = Path(self.tmp.name)
++        self.state_path = base / "state.sqlite"
+         self.state = state_db(self.state_path)
+         self.db = tasks.connect(":memory:")
+-        self.ctx = {"env": {}, "state_db": self.state_path}
++        self.pause = base / "filler-state.json"
++        self.ctx = {"env": {}, "state_db": self.state_path, "router_db": router_db(base / "router.sqlite")}
+         patcher = mock.patch("hub.filler.github_candidates", return_value=[])
+         patcher.start()
+         self.addCleanup(patcher.stop)
+@@ -82,51 +103,99 @@
+         self.state.close()
+         self.tmp.cleanup()
+ 
+-    def kinds(self):
+-        return [t["kind"] for t in (tasks.get(self.db, r[0]) for r in self.db.execute("SELECT id FROM tasks ORDER BY id"))]
++    def fill(self, now=NIGHT, quota=None):
++        return filler.fill(self.db, self.ctx, now, quota=quota or NIGHT_ROOM, state_path=self.pause)
+ 
+-    def test_no_room_adds_nothing(self):
+-        add_job(self.state, "u1", NOW)
+-        self.assertEqual(filler.fill(self.db, self.ctx, NOW, quota=dict(ROOM, session=5)), 0)
++    def kinds(self):
++        return [r[0] for r in self.db.execute("SELECT kind FROM tasks ORDER BY id")]
+ 
+-    def test_jobs_first_then_questions(self):
+-        add_job(self.state, "u1", NOW - timedelta(days=1))
+-        add_job(self.state, "old", NOW - timedelta(days=30))
+-        add_job(self.state, "disliked", NOW, feedback=-1)
+-        self.assertEqual(filler.fill(self.db, self.ctx, NOW, quota=ROOM), filler.MAX_QUEUED)
+-        self.assertEqual(self.kinds(), ["fill.job"] + ["fill.question"] * (filler.MAX_QUEUED - 1))
++    def test_one_task_after_random_gap(self):
++        add_job(self.state, "u1", NIGHT - timedelta(days=1))
++        add_job(self.state, "u2", NIGHT - timedelta(days=1))
++        self.assertEqual(self.fill(), 1)
+         task = tasks.get(self.db, 1)
+-        self.assertEqual((task["chain"], task["payload"]["notify"]), ("gemini", False))
++        self.assertEqual((task["kind"], task["chain"], task["payload"]["notify"]), ("fill.job", "gemini", False))
++        wait = datetime.fromisoformat(task["run_after"]) - NIGHT
++        self.assertTrue(timedelta(minutes=2) <= wait <= timedelta(minutes=6), wait)
++
++    def test_no_refill_while_one_is_pending(self):
++        add_job(self.state, "u1", NIGHT)
++        add_job(self.state, "u2", NIGHT)
++        self.fill()
++        self.assertEqual(self.fill(), 0)
++        self.db.execute("UPDATE tasks SET status = 'running'")
++        self.assertEqual(self.fill(), 0)
++        self.db.execute("UPDATE tasks SET status = 'done'")
++        self.assertEqual(self.fill(), 1)
++
++    def test_daily_budget(self):
++        for i in range(filler.DAILY_BUDGET):
++            tid = tasks.enqueue(self.db, "fill.question", {"topic": "SQL"}, chain="gemini", now=NIGHT - timedelta(hours=1))
++            tasks.finish(self.db, tid, "ok", "m", now=NIGHT)
++        self.assertEqual(self.fill(), 0)
++
++    def test_yesterday_does_not_count(self):
++        for i in range(filler.DAILY_BUDGET):
++            tid = tasks.enqueue(self.db, "fill.question", {"topic": "SQL"}, chain="gemini", now=NIGHT - timedelta(days=1))
++            tasks.finish(self.db, tid, "ok", "m", now=NIGHT - timedelta(days=1))
++        self.assertEqual(self.fill(), 1)
++
++    def test_outside_window_cancels_and_adds_nothing(self):
++        tid = tasks.enqueue(self.db, "fill.job", {"title": "x"}, chain="gemini", now=NIGHT)
++        day = NIGHT + timedelta(hours=5)  # 07:30 WIB
++        self.assertEqual(self.fill(now=day, quota=dict(ROOM, at=day.isoformat())), 0)
++        self.assertEqual(tasks.get(self.db, tid)["status"], "cancelled")
++
++    def test_breaker_trips_on_two_accounts(self):
++        self.ctx["router_db"] = router_db(Path(self.tmp.name) / "r2.sqlite", [("a", 403, 5), ("b", 401, 20)])
++        with mock.patch("hub.notify.publish") as pub:
++            self.assertEqual(self.fill(), 0)
++        pub.assert_called_once()
++        self.assertEqual(pub.call_args[0][1], "alerts")
++        until = filler.paused_until(self.pause)
++        self.assertEqual(until, NIGHT + filler.BREAKER_PAUSE)
++        self.assertEqual(filler.may_run(NIGHT + timedelta(hours=1), self.pause)[0], False)
++
++    def test_breaker_ignores_one_account_and_old_errors(self):
++        self.ctx["router_db"] = router_db(Path(self.tmp.name) / "r3.sqlite",
++                                          [("a", 403, 5), ("a", 403, 6), ("b", 403, 45), ("c", 404, 1),
++                                           ("d", 403, 2, "gemini-3.1-pro-high"), ("e", 403, 2, "gemini-pro-agent")])
++        with mock.patch("hub.notify.publish") as pub:
++            self.assertEqual(self.fill(), 1)
++        pub.assert_not_called()
++
++    def test_unreadable_router_db_means_no(self):
++        self.ctx["router_db"] = Path(self.tmp.name) / "missing.sqlite"
++        self.assertEqual(self.fill(), 0)
+ 
+-    def test_queue_full_adds_nothing(self):
+-        for _ in range(filler.MAX_QUEUED):
+-            tasks.enqueue(self.db, "llm.prompt", {"prompt": "x"}, now=NOW)
+-        self.assertEqual(filler.fill(self.db, self.ctx, NOW, quota=ROOM), 0)
++    def test_no_room_adds_nothing(self):
++        add_job(self.state, "u1", NIGHT)
++        self.assertEqual(self.fill(quota=dict(NIGHT_ROOM, session=5)), 0)
+ 
+     def test_done_job_is_not_added_again(self):
+-        add_job(self.state, "u1", NOW)
+-        filler.fill(self.db, self.ctx, NOW, quota=ROOM)
++        add_job(self.state, "u1", NIGHT)
++        self.fill()
+         self.db.execute("UPDATE tasks SET status = 'done'")
+-        filler.fill(self.db, self.ctx, NOW, quota=ROOM)
+-        self.assertEqual(self.kinds().count("fill.job"), 1)
++        self.fill()
++        self.assertEqual(self.kinds(), ["fill.job", "fill.question"])
+ 
+     def test_reads_before_questions(self):
+         readlater.save(self.state, "https://a.test/x", "Artikel", "- poin")
+-        filler.fill(self.db, self.ctx, NOW, quota=ROOM)
+-        self.assertEqual(self.kinds()[0], "fill.read")
++        self.fill()
++        self.assertEqual(self.kinds(), ["fill.read"])
+ 
+     def test_question_bank_full(self):
+         for i in range(filler.QUESTION_BANK_MAX):
+             self.state.execute("INSERT INTO questions (topic, question, source, created_at) VALUES ('SQL', ?, 'bank', ?)",
+-                               (f"q{i}", NOW.isoformat()))
++                               (f"q{i}", NIGHT.isoformat()))
+         self.state.commit()
+-        self.assertEqual(filler.fill(self.db, self.ctx, NOW, quota=ROOM), 0)
++        self.assertEqual(self.fill(), 0)
+ 
+     def test_github_candidates_priority(self):
+         with mock.patch("hub.filler.github_candidates",
+                         return_value=[("fill.review", {"repo": "Fqih/x", "sha": "abc", "title": "Review"}, "fill:gh:abc")]):
+-            filler.fill(self.db, self.ctx, NOW, quota=ROOM)
+-        self.assertEqual(self.kinds()[0], "fill.review")
++            self.fill()
++        self.assertEqual(self.kinds(), ["fill.review"])
+ 
+ 
+ class GitHub(unittest.TestCase):
+@@ -261,6 +330,16 @@
+         self.assertEqual((tasks.get(db, fill_id)["status"], tasks.get(db, user_id)["status"]), ("cancelled", "done"))
+ 
+ 
++    def test_worker_cancels_fill_outside_window(self):
++        db = tasks.connect(":memory:")
++        tid = tasks.enqueue(db, "fill.job", {"title": "x"}, chain="gemini", now=NOW)  # 10:00 WIB
++        job = mock.Mock()
++        with mock.patch.dict("hub.handlers.HANDLERS", {"fill.job": job}):
++            worker.run_once(db, {"env": {}}, now=NOW)
++        job.assert_not_called()
++        self.assertEqual(tasks.get(db, tid)["status"], "cancelled")
++
++
+ class Counts(unittest.TestCase):
+     def test_filler_failures_stay_off_the_widget(self):
+         db = tasks.connect(":memory:")
+@@ -273,11 +352,11 @@
+ class Worker(unittest.TestCase):
+     def test_failed_filler_task_is_quiet(self):
+         db = tasks.connect(":memory:")
+-        tid = tasks.enqueue(db, "fill.question", {"topic": "SQL", "notify": False}, chain="gemini", now=NOW)
++        tid = tasks.enqueue(db, "fill.question", {"topic": "SQL", "notify": False}, chain="gemini", now=NIGHT)
+         db.execute("UPDATE tasks SET attempts = ? WHERE id = ?", (len(tasks.RETRY_DELAYS), tid))
+         with mock.patch.dict("hub.handlers.HANDLERS", {"fill.question": mock.Mock(side_effect=ValueError("x"))}), \
+-             mock.patch("hub.notify.publish") as pub:
+-            worker.run_once(db, {"env": {}}, now=NOW)
++             mock.patch("hub.notify.publish") as pub, mock.patch("hub.filler.paused_until", return_value=None):
++            worker.run_once(db, {"env": {}}, now=NIGHT)
+         self.assertEqual(tasks.get(db, tid)["status"], "failed")
+         pub.assert_not_called()
+ 
+--- a/test_hub_llm.py
++++ b/test_hub_llm.py
+@@ -109,7 +109,8 @@
+         self.assertFalse(any("claude" in m for m in chains["fast"] + chains["heavy"]))
+ 
+     def test_filler_chain_spends_gemini_only(self):
+-        self.assertTrue(all(m.startswith("ag/gemini") for m in llm.load_chains()["gemini"]))
++        chain = llm.load_chains()["gemini"]
++        self.assertTrue(all(m.startswith("ag/gemini") and m.endswith("-low") for m in chain), chain)
+ 
+ 
+ if __name__ == "__main__":

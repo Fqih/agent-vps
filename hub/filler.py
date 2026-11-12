@@ -19,6 +19,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 import practice
+from digest import load_env
 from hub import tasks
 from hub.collectors.common import ro
 
@@ -37,6 +38,20 @@ STATUS_URL = "http://127.0.0.1:8090/status"
 SCORE = re.compile(r"^Skor: (\d+)/100")
 log = logging.getLogger("hub.filler")
 _github_cache: dict = {}
+
+
+def enabled(read_env=load_env) -> bool:
+    """Kill switch: FILLER_ENABLED=0 in ~/.hermes/hermes.env stops the filler.
+    Reread on every check, so flipping it needs no restart and no deploy."""
+    return str(read_env().get("FILLER_ENABLED", "1")).strip() != "0"
+
+
+def cancel_queued(db, now: datetime | None = None) -> int:
+    """Cancel every filler task still waiting, so a disabled filler leaves nothing to run."""
+    cur = db.execute("UPDATE tasks SET status = 'cancelled', error = 'filler dimatikan', finished_at = ? "
+                     "WHERE kind LIKE 'fill.%' AND status = 'queued'", (tasks.iso(now or tasks.utcnow()),))
+    db.commit()
+    return cur.rowcount
 
 
 def has_room(quota, now: datetime) -> bool:
@@ -138,6 +153,11 @@ def question_candidates(state, queued: int, needed: int) -> list:
 def fill(db, ctx: dict, now: datetime | None = None, quota="fetch") -> int:
     """Queue up to MAX_QUEUED tasks when Gemini has room; returns how many were added."""
     now = now or tasks.utcnow()
+    if not enabled():
+        cancelled = cancel_queued(db, now)
+        if cancelled:
+            log.info("filler dimatikan: %d tugas dibatalkan", cancelled)
+        return 0
     if quota == "fetch":
         try:
             quota = gemini_quota(ctx["env"])

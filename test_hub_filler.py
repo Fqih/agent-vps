@@ -12,6 +12,16 @@ import tracker
 from hub import filler, fillwork, tasks, worker
 
 NOW = datetime(2026, 11, 9, 3, 0, tzinfo=timezone.utc)
+REAL_ENABLED = filler.enabled
+_switch = mock.patch("hub.filler.enabled", return_value=True)  # tests must not read the host's hermes.env
+
+
+def setUpModule():
+    _switch.start()
+
+
+def tearDownModule():
+    _switch.stop()
 AT = (NOW - timedelta(minutes=5)).isoformat()
 ROOM = {"accounts": 12, "session": 90, "weekly": 80, "at": AT}
 
@@ -221,6 +231,34 @@ class Summary(unittest.TestCase):
 
     def test_nothing_done(self):
         self.assertIsNone(filler.summary(tasks.connect(":memory:"), NOW - timedelta(days=1)))
+
+
+class KillSwitch(unittest.TestCase):
+    def test_flag_values(self):
+        self.assertTrue(REAL_ENABLED(lambda: {}))
+        self.assertTrue(REAL_ENABLED(lambda: {"FILLER_ENABLED": "1"}))
+        self.assertFalse(REAL_ENABLED(lambda: {"FILLER_ENABLED": " 0 "}))
+
+    def test_disabled_fill_cancels_queued_and_adds_nothing(self):
+        db = tasks.connect(":memory:")
+        fill_id = tasks.enqueue(db, "fill.job", {"title": "x"}, chain="gemini", now=NOW)
+        user_id = tasks.enqueue(db, "llm.prompt", {"prompt": "x"}, now=NOW)
+        with mock.patch("hub.filler.enabled", return_value=False):
+            self.assertEqual(filler.fill(db, {"env": {}}, NOW, quota=ROOM), 0)
+        self.assertEqual(tasks.get(db, fill_id)["status"], "cancelled")
+        self.assertEqual(tasks.get(db, user_id)["status"], "queued")
+
+    def test_worker_cancels_fill_but_runs_user_task(self):
+        db = tasks.connect(":memory:")
+        fill_id = tasks.enqueue(db, "fill.job", {"title": "x"}, chain="gemini", now=NOW)
+        user_id = tasks.enqueue(db, "llm.prompt", {"prompt": "x", "notify": False}, now=NOW)
+        job = mock.Mock()
+        with mock.patch("hub.filler.enabled", return_value=False), \
+             mock.patch.dict("hub.handlers.HANDLERS", {"fill.job": job, "llm.prompt": lambda t, c: ("ok", "m")}):
+            worker.run_once(db, {"env": {}}, now=NOW)
+            worker.run_once(db, {"env": {}}, now=NOW)
+        job.assert_not_called()
+        self.assertEqual((tasks.get(db, fill_id)["status"], tasks.get(db, user_id)["status"]), ("cancelled", "done"))
 
 
 class Counts(unittest.TestCase):

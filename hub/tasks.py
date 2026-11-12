@@ -99,6 +99,12 @@ def fail_now(db: sqlite3.Connection, task_id: int, error: str, now: datetime | N
     db.commit()
 
 
+def cancel(db: sqlite3.Connection, task_id: int, reason: str, now: datetime | None = None) -> None:
+    db.execute("UPDATE tasks SET status = 'cancelled', error = ?, finished_at = ? WHERE id = ?",
+               (reason[:500], iso(now or utcnow()), task_id))
+    db.commit()
+
+
 def retry_or_fail(db: sqlite3.Connection, task_id: int, error: str, now: datetime | None = None) -> str:
     now = now or utcnow()
     attempts = db.execute("SELECT attempts FROM tasks WHERE id = ?", (task_id,)).fetchone()["attempts"] + 1

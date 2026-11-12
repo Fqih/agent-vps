@@ -23,6 +23,10 @@ def run_once(db, ctx: dict, now: datetime | None = None) -> bool:
     task = tasks.claim(db, now)
     if task is None:
         return False
+    if task["kind"].startswith("fill.") and not filler.enabled():  # kill switch flipped while queued
+        tasks.cancel(db, task["id"], "filler dimatikan", now)
+        filler.cancel_queued(db, now)
+        return True
     title = task["payload"].get("title") or task["kind"]
     handler = HANDLERS.get(task["kind"])
     if handler is None:

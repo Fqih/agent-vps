@@ -4,8 +4,11 @@
 // "Loading...", menus dead). So the entry lives outside the app, appended to <body>, and the
 // gap under Search is made with CSS only; the entry is then positioned over that gap.
 (() => {
-  // the hub is served on :8443 over Tailscale HTTPS and on :8095 over plain HTTP
-  const HUB = location.protocol === "https:" ? `https://${location.hostname}:8443/` : `http://${location.hostname}:8095/`;
+  // the hub is tailnet only: :8443 over Tailscale HTTPS, :8095 over plain HTTP. Through the public
+  // tunnel (chat.faqihhakim.tech) the link only shows for the owner, who reaches it as agent-vps on the tailnet.
+  const TAILNET = location.hostname === "agent-vps" || location.hostname.endsWith(".ts.net") || location.hostname.startsWith("100.");
+  const HUB = !TAILNET ? "http://agent-vps:8095/"
+    : location.protocol === "https:" ? `https://${location.hostname}:8443/` : `http://${location.hostname}:8095/`;
   const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
   const GAP = 36;
 
@@ -22,12 +25,22 @@
   link.innerHTML = `${ICON}<span>Model Hub</span>`;
   link.hidden = true;
 
+  // guests through the tunnel never see the hub link; the role comes from the portal's own session
+  let admin = false;
+  const isAdmin = () => admin;
+  if (!TAILNET) {
+    fetch("/api/v1/auths/", { headers: { Authorization: `Bearer ${localStorage.token || ""}` } })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((u) => { admin = u.role === "admin"; schedule(); })
+      .catch(() => {});
+  }
+
   let queued = false;
   function place() {
     queued = false;
     const search = document.getElementById("sidebar-search-button");
     const box = search && search.getBoundingClientRect();
-    if (!box || !box.width) return void (link.hidden = true);
+    if (!box || !box.width || (!TAILNET && !isAdmin())) return void (link.hidden = true);
     const color = getComputedStyle(search).color;
     Object.assign(link.style, { top: `${box.bottom + 2}px`, left: `${box.left}px`, width: `${box.width}px`, color });
     link.hidden = false;

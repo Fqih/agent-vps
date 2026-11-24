@@ -18,6 +18,10 @@
 
 <div class="try">
   <aside class="settings">
+    <div class="modes" role="group" aria-label="Mode data">
+      <button type="button" data-mode="public" aria-pressed="true">Publik</button>
+      <button type="button" data-mode="sensitive" aria-pressed="false">Sensitif (NDA)</button>
+    </div>
     <label class="field">Model
       <select id="model"></select>
     </label>
@@ -57,7 +61,8 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-let models = [], model = null, turns = [], controller = null, chatUrl = "";
+let all = [], models = [], model = null, turns = [], controller = null, chatUrl = "";
+let mode = params.get("mode") === "sensitive" ? "sensitive" : getMode();
 
 function showModel(m) {
   model = m;
@@ -66,8 +71,10 @@ function showModel(m) {
   const caps = m.caps.map((k) => CAPS[k]?.label || (k === "videoInput" ? "Video" : k)).join(", ") || "tidak ada data";
   $("facts").innerHTML = [["Provider", m.provider_label], ["Keluarga", m.family], ["Konteks", fmtTokens(m.context)],
     ["Max output", fmtTokens(m.max_output)], ["Kemampuan", caps],
-    ...(m.thinking_levels.length ? [["Thinking", m.thinking_levels.join(", ")]] : [])]
-    .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+    ...(m.thinking_levels.length ? [["Thinking", m.thinking_levels.join(", ")]] : []),
+    ["Data sensitif", m.sensitive ? "Boleh (provider di daftar aman)" : "Tidak, prompt berisi data rahasia akan ditahan"]]
+    .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")
+    + (m.aa ? `<dt>Kecerdasan</dt><dd>${scoreBadge(m.aa)} <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">AA Index</a></dd>` : "");
   portalLink();
 }
 
@@ -98,15 +105,26 @@ function busy(on) {
   $("model").disabled = on;
 }
 
-async function send(text) {
+function secretsBox(el, text, err) {
+  el.querySelector(".text").innerHTML = `<div class="error-box">Ditahan: ${esc(err.message)}.
+    Hapus datanya, ganti ke mode Sensitif, atau kirim tetap kalau kamu yakin.
+    <div style="margin-top:8px"><button class="btn quiet" type="button">Kirim tetap ke ${esc(model.id)}</button></div></div>`;
+  el.querySelector("button").addEventListener("click", () => {
+    el.previousElementSibling?.remove();
+    el.remove();
+    send(text, true);
+  });
+}
+
+async function send(text, allowSecrets = false) {
   turns.push({ role: "user", content: text });
   portalLink();
   bubble("user", text);
   const el = bubble("bot");
   const out = el.querySelector(".text"), think = el.querySelector(".think"), stats = el.querySelector(".stats");
   const system = $("system").value.trim();
-  const body = { model: model.id, temperature: +$("temp").value, max_tokens: +$("maxtok").value,
-    messages: [...(system ? [{ role: "system", content: system }] : []), ...turns] };
+  const body = { model: model.id, temperature: +$("temp").value, max_tokens: +$("maxtok").value, mode,
+    allow_secrets: allowSecrets, messages: [...(system ? [{ role: "system", content: system }] : []), ...turns] };
   controller = new AbortController();
   busy(true);
   const start = performance.now();
@@ -114,7 +132,10 @@ async function send(text) {
   try {
     const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body), signal: controller.signal });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+    if (!res.ok) {
+      const info = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(info.error || `HTTP ${res.status}`), { secrets: res.status === 422 });
+    }
     const reader = res.body.getReader(), dec = new TextDecoder();
     let buf = "";
     for (;;) {
@@ -148,6 +169,7 @@ async function send(text) {
       .filter(Boolean).join(", ");
   } catch (err) {
     if (err.name === "AbortError") stats.textContent = "Dihentikan.";
+    else if (err.secrets) secretsBox(el, text, err);
     else { out.innerHTML = `<div class="error-box">Model tidak menjawab: ${esc(err.message)}</div>`; }
   } finally {
     if (answer) turns.push({ role: "assistant", content: answer });
@@ -181,16 +203,47 @@ $("clear").addEventListener("click", () => {
 $("model").addEventListener("change", (e) => {
   $("clear").click();
   showModel(models.find((m) => m.id === e.target.value));
-  history.replaceState(null, "", `/try?model=${encodeURIComponent(model.id)}`);
+  syncUrl();
 });
 
-loadModels().then((data) => {
-  models = data.models.filter((m) => m.chat);
+function syncUrl() {
+  history.replaceState(null, "", `/try?model=${encodeURIComponent(model.id)}${mode === "sensitive" ? "&mode=sensitive" : ""}`);
+}
+
+function fillModels(wantedId) {
+  models = all.filter((m) => mode !== "sensitive" || m.sensitive);
   $("model").innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.id)}</option>`).join("");
-  const wanted = models.find((m) => m.id === params.get("model")) || models[0];
+  const wanted = models.find((m) => m.id === wantedId) || models[0];
+  if (!wanted) {
+    $("title").textContent = "Belum ada model untuk mode sensitif";
+    $("facts").innerHTML = "";
+    $("send").disabled = true;
+    return;
+  }
+  $("send").disabled = false;
+  if (model && model.id !== wanted.id) $("clear").click();
   $("model").value = wanted.id;
-  chatUrl = data.chat_url || "";
   showModel(wanted);
+  syncUrl();
+}
+
+function applyMode() {
+  setMode(mode);
+  document.querySelectorAll(".modes [data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+}
+document.querySelector(".modes").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-mode]");
+  if (!btn || controller) return;
+  mode = btn.dataset.mode;
+  applyMode();
+  if (all.length) fillModels(model?.id);
+});
+applyMode();
+
+loadModels().then((data) => {
+  all = data.models.filter((m) => m.chat);
+  chatUrl = data.chat_url || "";
+  fillModels(params.get("model"));
   $("prompt").focus();
 }).catch((err) => {
   $("title").textContent = "Daftar model gagal dimuat";

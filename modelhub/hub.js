@@ -52,3 +52,24 @@ function healthBadge(h) {
 }
 
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';
+
+const TIER_ORDER = ["S", "A", "B", "C", "D", "?"];
+const TIER_LABEL = { S: "Tier S", A: "Tier A", B: "Tier B", C: "Tier C", D: "Tier D", "?": "Belum dinilai" };
+
+function scoreBadge(aa) {
+  if (!aa) return "";
+  const title = `Artificial Analysis Intelligence Index: ${aa.score} (${aa.name})${aa.approx ? ", perkiraan dari model dasar" : ""}`;
+  return `<span class="score tier-${aa.tier}" title="${esc(title)}"><b>${aa.tier}</b>${aa.approx ? "≈" : ""}${aa.score.toFixed(1)}</span>`;
+}
+
+function getMode() {
+  try { return localStorage.getItem("modelhub-mode") === "sensitive" ? "sensitive" : "public"; } catch { return "public"; }
+}
+function setMode(mode) {
+  try { localStorage.setItem("modelhub-mode", mode); } catch { /* private window: mode lasts for this page only */ }
+  document.documentElement.dataset.mode = mode;
+}
+
+const AA_CREDIT = (meta) => meta?.fetched_at
+  ? `Skor kecerdasan dari <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> Intelligence Index v${esc(meta.version)}, diperbarui ${new Date(meta.fetched_at * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}. Tanda ≈ berarti skor model dasarnya.`
+  : "";

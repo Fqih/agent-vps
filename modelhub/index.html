@@ -16,6 +16,14 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" type="search" placeholder="Cari model atau provider" aria-label="Cari model" autocomplete="off">
     </label>
+    <div class="modes" role="group" aria-label="Mode data">
+      <button type="button" data-mode="public" aria-pressed="true">Publik</button>
+      <button type="button" data-mode="sensitive" aria-pressed="false">Sensitif (NDA)</button>
+    </div>
+    <select class="select" id="group" aria-label="Kelompokkan model">
+      <option value="tier">Urut kecerdasan (tier)</option>
+      <option value="family">Per keluarga</option>
+    </select>
     <div class="filters" id="filters" role="group" aria-label="Filter kemampuan"></div>
     <a class="navlink" id="chat-link" hidden>Buka portal chat</a>
   </div>
@@ -37,7 +45,8 @@
 const FAMILY_ORDER = ["Gemini", "Claude", "GPT / OpenAI", "DeepSeek", "Qwen", "GLM", "Kimi", "Grok", "MiniMax", "MiMo",
   "NVIDIA / Meta", "Combos / auto", "Other", "Audio / image / video"];
 const MAX_PICK = 4;
-const state = { models: [], q: "", caps: new Set(), healthyOnly: false, favorites: [], picked: [], chatUrl: "" };
+const state = { models: [], q: "", caps: new Set(), healthyOnly: false, favorites: [], picked: [], chatUrl: "",
+  mode: getMode(), group: "tier", aa: null, sensitiveProviders: [] };
 const $ = (id) => document.getElementById(id);
 const board = $("board"), rail = $("rail");
 
@@ -56,9 +65,9 @@ function card(m) {
       <button class="icon-btn fav" type="button" data-fav="${esc(m.id)}" aria-pressed="${fav}" title="Favorit, ikut di-pin di portal" aria-label="Favoritkan ${esc(m.name)}">${STAR}</button>
     </span>` : `<span class="card-tools kind">bukan chat</span>`;
   return `<article class="card${m.chat ? "" : " dim"}${picked ? " picked" : ""}" style="--prov:${provColor(m.provider)}">
-    <div class="card-top"><span class="dot"></span>${esc(m.provider_label)} ${healthBadge(m.health)}${tools}</div>
-    ${m.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(m.id)}">${name}</a>` : name}
-    <div class="caps" aria-label="Kemampuan: ${esc(m.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}</div>
+    <div class="card-top"><span class="dot"></span><span class="prov" title="${esc(m.provider_label)}">${esc(m.provider_label)}</span>${m.sensitive ? '<span class="chip-sensitive" title="Provider ini kamu izinkan untuk data sensitif">NDA</span>' : ""}${healthBadge(m.health)}${tools}</div>
+    ${m.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(m.id)}${state.mode === "sensitive" ? "&mode=sensitive" : ""}">${name}</a>` : name}
+    <div class="caps" aria-label="Kemampuan: ${esc(m.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}${scoreBadge(m.aa)}</div>
     <div class="ruler">
       <div class="ruler-track"><div class="ruler-fill" style="width:${ctxPercent(m.context)}%"></div></div>
       <div class="ruler-row"><span>Konteks ${fmtTokens(m.context)}</span><span>Output ${fmtTokens(m.max_output)}</span></div>
@@ -75,16 +84,23 @@ function render() {
   const q = state.q.trim().toLowerCase();
   const shown = state.models.filter((m) =>
     (!q || `${m.id} ${m.provider_label}`.toLowerCase().includes(q)) && [...state.caps].every((c) => m.caps.includes(c))
-    && (!state.healthyOnly || m.health?.ok));
+    && (!state.healthyOnly || m.health?.ok) && (state.mode !== "sensitive" || m.sensitive));
   const byName = (a, b) => a.provider_label.localeCompare(b.provider_label) || a.name.localeCompare(b.name);
-  const favs = shown.filter((m) => state.favorites.includes(m.id)).sort(byName);
-  const groups = FAMILY_ORDER.map((f) => [f, shown.filter((m) => m.family === f).sort(byName)]).filter(([, ms]) => ms.length);
-  const all = favs.length ? [["Favorit", favs], ...groups] : groups;
+  const byScore = (a, b) => (b.aa?.score ?? -1) - (a.aa?.score ?? -1) || byName(a, b);
+  const favs = shown.filter((m) => state.favorites.includes(m.id)).sort(byScore);
+  const groups = state.group === "tier"
+    ? TIER_ORDER.map((t) => [TIER_LABEL[t], shown.filter((m) => (m.aa?.tier || "?") === t).sort(byScore)])
+    : FAMILY_ORDER.map((f) => [f, shown.filter((m) => m.family === f).sort(byName)]);
+  const all = [...(favs.length ? [["Favorit", favs]] : []), ...groups.filter(([, ms]) => ms.length)];
+  const notice = state.mode === "sensitive" ? `<p class="notice">Mode sensitif: hanya model dari provider yang kamu izinkan
+    (${esc(state.sensitiveProviders.join(", ") || "belum ada")}). Data tetap dikirim ke provider itu, jadi pastikan
+    pengaturan training di akunnya sudah dimatikan.</p>` : "";
   rail.innerHTML = all.map(([f, ms]) => `<a href="#${slug(f)}"><b>${esc(f)}</b><span>${ms.length}</span></a>`).join("");
-  board.innerHTML = all.length ? all.map(([f, ms]) => section(f, ms, f === "Favorit"
+  board.innerHTML = notice + (all.length ? all.map(([f, ms]) => section(f, ms, f === "Favorit"
     ? "Model favorit juga jadi model yang di-pin di portal chat."
     : `${ms.length} model dari ${new Set(ms.map((m) => m.provider_label)).size} provider`)).join("")
-    : `<p class="empty">Tidak ada model yang cocok. Hapus kata kunci atau matikan filter.</p>`;
+    : `<p class="empty">Tidak ada model yang cocok. Hapus kata kunci atau matikan filter.</p>`)
+    + (state.aa?.fetched_at ? `<p class="credit">${AA_CREDIT(state.aa)}</p>` : "");
   renderTray();
 }
 
@@ -143,9 +159,24 @@ $("filters").addEventListener("click", (e) => {
   render();
 });
 $("q").addEventListener("input", (e) => { state.q = e.target.value; render(); });
+document.querySelector(".modes").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-mode]");
+  if (!btn) return;
+  state.mode = btn.dataset.mode;
+  applyMode();
+  render();
+});
+function applyMode() {
+  setMode(state.mode);
+  document.querySelectorAll(".modes [data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode)));
+}
+$("group").addEventListener("change", (e) => { state.group = e.target.value; render(); });
+applyMode();
 
 loadModels().then((data) => {
-  Object.assign(state, { models: data.models, favorites: data.favorites || [], chatUrl: data.chat_url || "" });
+  Object.assign(state, { models: data.models, favorites: data.favorites || [], chatUrl: data.chat_url || "",
+    aa: data.aa, sensitiveProviders: data.sensitive_providers || [] });
+  if (!data.aa?.fetched_at) { state.group = "family"; $("group").value = "family"; }
   const ok = data.models.filter((m) => m.health?.ok).length;
   $("count").textContent = data.health_checked_at
     ? `${data.models.length} model, ${ok} lolos cek ${new Date(data.health_checked_at * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}`

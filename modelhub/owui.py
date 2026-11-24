@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 OWUI_URL = os.environ.get("OWUI_URL", "http://127.0.0.1:3010")
+GUARD_ID = "sensitive_guard"
 HIDDEN_NOTE = "Disembunyikan otomatis oleh Model Hub karena gagal health check."
 
 
@@ -62,3 +66,27 @@ def set_pins(key: str, model_ids: list) -> None:
     config = api(key, "GET", "/api/v1/configs/models")
     config["DEFAULT_PINNED_MODELS"] = ",".join(model_ids) or None
     api(key, "POST", "/api/v1/configs/models", config)
+
+
+def install_guard(key: str, providers) -> None:
+    """Upload guard.py as an active global filter, with the allowlist set to these providers."""
+    prefixes = tuple(f"{p}/" for p in providers)
+    source = Path(__file__).with_name("guard.py").read_text()
+    source = re.sub(r"^SENSITIVE_PREFIXES = .*$", f"SENSITIVE_PREFIXES = {prefixes!r}", source, count=1, flags=re.M)
+    form = {"id": GUARD_ID, "name": "Sensitive data guard", "content": source,
+            "meta": {"description": "Dipasang Model Hub: blokir data rahasia ke model di luar daftar aman."}}
+    try:
+        current = api(key, "GET", f"/api/v1/functions/id/{GUARD_ID}")
+    except urllib.error.HTTPError as err:
+        if err.code not in (401, 404):
+            raise
+        current = None
+    if current:
+        if current.get("content") != source:
+            api(key, "POST", f"/api/v1/functions/id/{GUARD_ID}/update", form)
+    else:
+        current = api(key, "POST", "/api/v1/functions/create", form) or {}
+    if not current.get("is_active"):
+        api(key, "POST", f"/api/v1/functions/id/{GUARD_ID}/toggle")
+    if not current.get("is_global"):
+        api(key, "POST", f"/api/v1/functions/id/{GUARD_ID}/toggle/global")

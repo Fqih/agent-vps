@@ -16,7 +16,7 @@ import time
 import urllib.error
 
 from digest import load_env, model_config
-from modelhub import owui, store
+from modelhub import owui, rank, store
 from modelhub.server import catalog, router
 
 log = logging.getLogger("modelhub.health")
@@ -67,6 +67,11 @@ def run(cfg: dict, models: list, key: str = "", pause: float = PAUSE) -> dict:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    if os.environ.get("AA_API_KEY"):
+        try:
+            log.info("%d scored models from Artificial Analysis", rank.refresh(os.environ["AA_API_KEY"]))
+        except Exception:
+            log.exception("Artificial Analysis refresh failed, keeping the previous scores")
     cfg = model_config(load_env())
     run(cfg, catalog(cfg), os.environ.get("OWUI_API_KEY", ""))
     return 0

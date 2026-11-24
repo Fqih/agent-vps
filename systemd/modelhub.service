@@ -7,7 +7,9 @@ Wants=network-online.target
 User=agent
 WorkingDirectory=/home/agent/hermes_automation
 Environment=MODELHUB_CHAT_URL=http://agent-vps:3010
-# OWUI_API_KEY=<Open WebUI admin API key> enables pinning favorites in the portal
+# providers allowed to receive NDA/sensitive data; the owner checked their data policy
+Environment=MODELHUB_SENSITIVE=cc,cx
+# modelhub.env (600): OWUI_API_KEY (portal sync, guard) and AA_API_KEY (Artificial Analysis)
 EnvironmentFile=-/home/agent/.config/modelhub.env
 ExecStart=/usr/bin/python3 -m modelhub.server
 Restart=always

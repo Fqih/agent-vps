@@ -18,7 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from digest import load_env, model_config
-from modelhub import owui, store
+from modelhub import owui, rank, store
+from modelhub.guard import find_secrets
 
 log = logging.getLogger("modelhub")
 
@@ -35,6 +36,8 @@ MAX_BODY = 200_000
 MAX_PROMPT_CHARS = 40_000
 MAX_TOKENS = 8192
 MAX_FAVORITES = 50
+# providers the owner allows to receive NDA/sensitive data (checked their data policy); combos never count
+SENSITIVE = tuple(p for p in os.environ.get("MODELHUB_SENSITIVE", "cc,cx").split(",") if p)
 TIMEOUT = 300
 
 PROVIDERS = {
@@ -72,6 +75,7 @@ def describe(raw: dict) -> dict:
     return {
         "id": model_id, "name": name, "provider": provider, "provider_label": PROVIDERS.get(provider, provider),
         "family": family(model_id, owner), "chat": not NON_CHAT.search(name.lower()),
+        "sensitive": owner != "combo" and provider in SENSITIVE,
         "context": raw.get("context_length") or caps.get("contextWindow"),
         "max_output": raw.get("max_completion_tokens") or caps.get("maxOutput"),
         "thinking_levels": raw.get("thinking_levels") or [],
@@ -97,6 +101,12 @@ def catalog(cfg: dict, now: float | None = None) -> list:
     return _cache["models"]
 
 
+class SecretsFound(ValueError):
+    def __init__(self, kinds: list):
+        super().__init__(f"prompt berisi {', '.join(kinds)}; model ini bukan model aman untuk data sensitif")
+        self.kinds = kinds
+
+
 def validate(body: dict, models: list) -> dict:
     """Return the request to forward, or raise ValueError with a message for the user."""
     known = {m["id"]: m for m in models}
@@ -115,6 +125,11 @@ def validate(body: dict, models: list) -> dict:
         clean.append({"role": msg["role"], "content": msg["content"]})
     if sum(len(m["content"]) for m in clean) > MAX_PROMPT_CHARS:
         raise ValueError(f"prompt terlalu panjang (maks {MAX_PROMPT_CHARS} karakter)")
+    if body.get("mode") == "sensitive" and not model["sensitive"]:
+        raise ValueError(f"mode sensitif hanya untuk model dari provider: {', '.join(SENSITIVE) or 'belum ada'}")
+    found = [] if model["sensitive"] else find_secrets("\n".join(m["content"] for m in clean))
+    if found and body.get("allow_secrets") is not True:
+        raise SecretsFound(found)
     out = {"model": model["id"], "messages": clean, "stream": True, "stream_options": {"include_usage": True}}
     if body.get("temperature") is not None:
         out["temperature"] = max(0.0, min(2.0, float(body["temperature"])))
@@ -143,9 +158,10 @@ class Handler(BaseHTTPRequestHandler):
     def models_payload(self) -> dict:
         health = store.load("health.json", {})
         results = health.get("results", {})
-        return {"models": [dict(m, health=results.get(m["id"])) for m in catalog(self.server.cfg)],
-                "fetched_at": _cache["at"], "chat_url": CHAT_URL, "health_checked_at": health.get("checked_at"),
-                "favorites": store.load("favorites.json", [])}
+        models, aa = rank.annotate([dict(m, health=results.get(m["id"])) for m in catalog(self.server.cfg)])
+        return {"models": models, "fetched_at": _cache["at"], "chat_url": CHAT_URL,
+                "health_checked_at": health.get("checked_at"), "favorites": store.load("favorites.json", []),
+                "aa": aa, "sensitive_providers": list(SENSITIVE)}
 
     def read_json(self) -> dict:
         # JSON-only POSTs: a cross-site form cannot send this content type without a CORS preflight
@@ -184,6 +200,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.save_favorites(body)
         try:
             request = validate(body, catalog(self.server.cfg))
+        except SecretsFound as err:
+            return self.send_json(422, {"error": str(err), "secrets": err.kinds})
         except (ValueError, TypeError) as err:
             return self.send_json(400, {"error": str(err)})
         try:
@@ -219,6 +237,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"favorites": ids, "portal_sync": bool(key)})
 
 
+def install_guard(key: str) -> None:
+    try:
+        owui.install_guard(key, SENSITIVE)
+        log.info("sensitive guard active in Open WebUI for %s", ", ".join(SENSITIVE))
+    except Exception:
+        log.exception("installing the sensitive guard in Open WebUI failed")
+
+
 def pin_favorites(key: str, ids: list) -> None:
     try:
         owui.set_pins(key, ids)
@@ -231,6 +257,8 @@ def main() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     server.daemon_threads = True
     server.cfg = model_config(load_env())
+    if os.environ.get("OWUI_API_KEY"):
+        threading.Thread(target=install_guard, args=(os.environ["OWUI_API_KEY"],), daemon=True).start()
     log.info("model hub on 127.0.0.1:%d", PORT)
     server.serve_forever()
 

@@ -1,0 +1,76 @@
+"""Daily health check: one tiny prompt to every 9Router chat model.
+
+Results go to health.json, which the hub shows on each card. With OWUI_API_KEY set,
+failing models are hidden from the chat portal and come back once they pass again.
+If most models fail at once (9Router down, network), the portal is left alone.
+
+Run: python3 -m modelhub.health
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import time
+import urllib.error
+
+from digest import load_env, model_config
+from modelhub import owui, store
+from modelhub.server import catalog, router
+
+log = logging.getLogger("modelhub.health")
+
+PROMPT = "Reply with the single word OK."
+TIMEOUT = 90
+PAUSE = 1.5  # seconds between models, gentle on provider rate limits
+MIN_HEALTHY_SHARE = 0.3
+
+
+def probe(cfg: dict, model_id: str) -> dict:
+    body = {"model": model_id, "messages": [{"role": "user", "content": PROMPT}], "max_tokens": 32, "stream": False}
+    start = time.monotonic()
+    try:
+        with router(cfg, "/chat/completions", body, timeout=TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        if data.get("error"):
+            raise ValueError(str(data["error"]))
+        if not data.get("choices"):
+            raise ValueError("respons tanpa choices")
+    except urllib.error.HTTPError as err:
+        return {"ok": False, "error": f"HTTP {err.code}: {err.read().decode('utf-8', 'replace')}"[:240]}
+    except (OSError, ValueError) as err:
+        return {"ok": False, "error": (str(err) or type(err).__name__)[:240]}
+    return {"ok": True, "ms": int((time.monotonic() - start) * 1000)}
+
+
+def run(cfg: dict, models: list, key: str = "", pause: float = PAUSE) -> dict:
+    results = {}
+    for model in models:
+        if model["chat"]:
+            results[model["id"]] = dict(probe(cfg, model["id"]), at=int(time.time()))
+            time.sleep(pause)
+    store.save("health.json", {"checked_at": int(time.time()), "results": results})
+    ok = sum(r["ok"] for r in results.values())
+    log.info("%d/%d chat models ok", ok, len(results))
+    if not key:
+        log.info("OWUI_API_KEY not set, portal sync skipped")
+    elif ok < MIN_HEALTHY_SHARE * len(results):
+        log.warning("only %d/%d ok, looks like an outage; portal sync skipped", ok, len(results))
+    else:
+        failing = {model_id for model_id, r in results.items() if not r["ok"]}
+        managed = owui.sync_hidden(key, failing, store.load("owui.json", {}))
+        store.save("owui.json", managed)
+        log.info("portal: %d models hidden", len(managed["created"]) + len(managed["toggled"]))
+    return results
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    cfg = model_config(load_env())
+    run(cfg, catalog(cfg), os.environ.get("OWUI_API_KEY", ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

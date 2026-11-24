@@ -1,0 +1,18 @@
+[Unit]
+Description=Model hub: 9Router model catalog and sandbox (tailnet only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=agent
+WorkingDirectory=/home/agent/hermes_automation
+Environment=MODELHUB_CHAT_URL=http://agent-vps:3010
+# OWUI_API_KEY=<Open WebUI admin API key> enables pinning favorites in the portal
+EnvironmentFile=-/home/agent/.config/modelhub.env
+ExecStart=/usr/bin/python3 -m modelhub.server
+Restart=always
+RestartSec=10
+MemoryMax=100M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,54 @@
+// Shared bits for the catalog and the sandbox page.
+const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+
+const CAPS = {
+  vision: { label: "Gambar", icon: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>') },
+  reasoning: { label: "Reasoning", icon: svg('<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5.6 1.2.6 2.2h6c0-1 0-1.7.6-2.2A6 6 0 0 0 12 3z"/>') },
+  tools: { label: "Tools", icon: svg('<path d="M8 6 2 12l6 6M16 6l6 6-6 6"/>') },
+  pdf: { label: "PDF", icon: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>') },
+  search: { label: "Web search", icon: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>') },
+  audioInput: { label: "Audio", icon: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
+};
+
+function provColor(provider) {
+  let h = 0;
+  for (const ch of provider || "") h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `hsl(${h} 60% 55%)`;
+}
+
+function fmtTokens(n) {
+  if (!n) return "?";
+  if (n >= 1e6) return `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M`;
+  return `${Math.round(n / 1000)}K`;
+}
+
+// context window on a log scale: 4K fills nothing, 2M fills the bar
+function ctxPercent(n) {
+  if (!n) return 0;
+  return Math.max(4, Math.min(100, ((Math.log2(n) - 12) / 9) * 100));
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+async function loadModels() {
+  const res = await fetch("/api/models");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// over Tailscale HTTPS the portal lives on :443 of the same host; over plain HTTP use the server's URL
+function portalBase(chatUrl) {
+  if (location.protocol === "https:") return `https://${location.hostname}`;
+  return (chatUrl || "").replace(/\/$/, "");
+}
+
+function healthBadge(h) {
+  if (!h) return "";
+  if (h.ok) return `<span class="health ok" title="Lolos health check">${(h.ms / 1000).toFixed(1)} dtk</span>`;
+  return `<span class="health bad" title="${esc(h.error || "gagal")}">Gagal</span>`;
+}
+
+const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';

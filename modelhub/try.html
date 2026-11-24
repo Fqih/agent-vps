@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox · Model Hub</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/hub.css">
+<script src="/hub.js"></script>
+</head>
+<body>
+<header class="bar">
+  <div class="bar-inner">
+    <a class="brand" href="/">Model Hub<span>Sandbox</span></a>
+    <a class="navlink" href="/">Kembali ke katalog</a>
+  </div>
+</header>
+
+<div class="try">
+  <aside class="settings">
+    <label class="field">Model
+      <select id="model"></select>
+    </label>
+    <h1 id="title">Memuat…</h1>
+    <dl class="facts" id="facts"></dl>
+    <label class="field">System prompt <span class="hint">opsional</span>
+      <textarea id="system" placeholder="Kamu asisten yang menjawab singkat."></textarea>
+    </label>
+    <div class="row2">
+      <label class="field">Temperature
+        <input id="temp" type="number" min="0" max="2" step="0.1" value="0.7">
+      </label>
+      <label class="field">Max token
+        <input id="maxtok" type="number" min="1" max="8192" step="1" value="1024">
+      </label>
+    </div>
+    <div class="row2">
+      <button class="btn quiet" id="clear" type="button">Hapus chat</button>
+      <a class="btn quiet" id="portal" hidden style="text-align:center;text-decoration:none">Buka di portal</a>
+    </div>
+  </aside>
+
+  <section class="chat" aria-label="Percakapan">
+    <div class="log" id="log" aria-live="polite">
+      <div class="intro" id="intro"><h2>Coba modelnya</h2>Tulis pesan di bawah. Percakapan hanya tersimpan di tab ini dan hilang saat halaman ditutup.</div>
+    </div>
+    <form class="composer" id="composer">
+      <textarea id="prompt" rows="1" placeholder="Tulis pesan, Enter untuk kirim, Shift+Enter untuk baris baru" aria-label="Pesan"></textarea>
+      <div class="actions">
+        <button class="btn quiet" id="stop" type="button" hidden>Stop</button>
+        <button class="btn" id="send" type="submit">Kirim</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+let models = [], model = null, turns = [], controller = null, chatUrl = "";
+
+function showModel(m) {
+  model = m;
+  document.title = `${m.name} · Sandbox`;
+  $("title").textContent = m.id;
+  const caps = m.caps.map((k) => CAPS[k]?.label || (k === "videoInput" ? "Video" : k)).join(", ") || "tidak ada data";
+  $("facts").innerHTML = [["Provider", m.provider_label], ["Keluarga", m.family], ["Konteks", fmtTokens(m.context)],
+    ["Max output", fmtTokens(m.max_output)], ["Kemampuan", caps],
+    ...(m.thinking_levels.length ? [["Thinking", m.thinking_levels.join(", ")]] : [])]
+    .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+  portalLink();
+}
+
+// "Buka di portal" carries the model and the last prompt, so the portal chat starts where the sandbox left off
+function portalLink() {
+  const base = portalBase(chatUrl);
+  if (!base || !model) return;
+  const last = [...turns].reverse().find((t) => t.role === "user");
+  const q = last ? `&q=${encodeURIComponent(last.content.slice(0, 2000))}` : "";
+  Object.assign($("portal"), { href: `${base}/?model=${encodeURIComponent(model.id)}${q}`, hidden: false,
+    title: last ? "Buka model ini di portal dengan prompt terakhir" : "Buka model ini di portal" });
+}
+
+function bubble(role, text) {
+  $("intro").hidden = true;
+  const el = document.createElement("div");
+  el.className = `msg ${role}`;
+  if (role === "user") el.textContent = text;
+  else el.innerHTML = `<details class="think" hidden><summary>Proses berpikir</summary><div></div></details><div class="text"></div><div class="stats"></div>`;
+  $("log").append(el);
+  el.scrollIntoView({ block: "end" });
+  return el;
+}
+
+function busy(on) {
+  $("send").disabled = on;
+  $("stop").hidden = !on;
+  $("model").disabled = on;
+}
+
+async function send(text) {
+  turns.push({ role: "user", content: text });
+  portalLink();
+  bubble("user", text);
+  const el = bubble("bot");
+  const out = el.querySelector(".text"), think = el.querySelector(".think"), stats = el.querySelector(".stats");
+  const system = $("system").value.trim();
+  const body = { model: model.id, temperature: +$("temp").value, max_tokens: +$("maxtok").value,
+    messages: [...(system ? [{ role: "system", content: system }] : []), ...turns] };
+  controller = new AbortController();
+  busy(true);
+  const start = performance.now();
+  let first = 0, answer = "", usage = null;
+  try {
+    const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal: controller.signal });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        let chunk;
+        try { chunk = JSON.parse(data); } catch { continue; }
+        if (chunk.error) throw new Error(chunk.error.message || JSON.stringify(chunk.error));
+        if (chunk.usage) usage = chunk.usage;
+        const delta = chunk.choices?.[0]?.delta || {};
+        const reasoning = delta.reasoning_content || delta.reasoning;
+        if (reasoning) { think.hidden = false; think.lastElementChild.textContent += reasoning; }
+        if (delta.content) {
+          if (!first) first = performance.now();
+          answer += delta.content;
+          out.textContent = answer;
+        }
+      }
+      el.scrollIntoView({ block: "end" });
+    }
+    const secs = (performance.now() - start) / 1000;
+    stats.textContent = [first ? `Token pertama ${((first - start) / 1000).toFixed(1)} dtk` : "",
+      `total ${secs.toFixed(1)} dtk`, usage ? `${usage.prompt_tokens ?? "?"} masuk, ${usage.completion_tokens ?? "?"} keluar` : ""]
+      .filter(Boolean).join(", ");
+  } catch (err) {
+    if (err.name === "AbortError") stats.textContent = "Dihentikan.";
+    else { out.innerHTML = `<div class="error-box">Model tidak menjawab: ${esc(err.message)}</div>`; }
+  } finally {
+    if (answer) turns.push({ role: "assistant", content: answer });
+    else turns.pop();
+    controller = null;
+    busy(false);
+    $("prompt").focus();
+  }
+}
+
+$("composer").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("prompt").value.trim();
+  if (!text || !model || controller) return;
+  $("prompt").value = "";
+  $("prompt").style.height = "";
+  send(text);
+});
+$("prompt").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
+});
+$("prompt").addEventListener("input", (e) => { e.target.style.height = ""; e.target.style.height = `${e.target.scrollHeight}px`; });
+$("stop").addEventListener("click", () => controller?.abort());
+$("clear").addEventListener("click", () => {
+  controller?.abort();
+  turns = [];
+  portalLink();
+  $("log").querySelectorAll(".msg").forEach((n) => n.remove());
+  $("intro").hidden = false;
+});
+$("model").addEventListener("change", (e) => {
+  $("clear").click();
+  showModel(models.find((m) => m.id === e.target.value));
+  history.replaceState(null, "", `/try?model=${encodeURIComponent(model.id)}`);
+});
+
+loadModels().then((data) => {
+  models = data.models.filter((m) => m.chat);
+  $("model").innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.id)}</option>`).join("");
+  const wanted = models.find((m) => m.id === params.get("model")) || models[0];
+  $("model").value = wanted.id;
+  chatUrl = data.chat_url || "";
+  showModel(wanted);
+  $("prompt").focus();
+}).catch((err) => {
+  $("title").textContent = "Daftar model gagal dimuat";
+  $("facts").innerHTML = `<dd class="error-box">${esc(err.message)}</dd>`;
+});
+</script>
+</body>
+</html>

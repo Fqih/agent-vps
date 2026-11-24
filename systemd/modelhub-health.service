@@ -1,0 +1,11 @@
+[Unit]
+Description=Model hub: daily health check of every 9Router chat model
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=agent
+WorkingDirectory=/home/agent/hermes_automation
+EnvironmentFile=-/home/agent/.config/modelhub.env
+ExecStart=/usr/bin/python3 -m modelhub.health
+MemoryMax=100M

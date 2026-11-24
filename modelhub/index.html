@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Hub</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/hub.css">
+<script src="/hub.js"></script>
+</head>
+<body>
+<header class="bar">
+  <div class="bar-inner">
+    <a class="brand" href="/">Model Hub<span id="count"></span></a>
+    <label class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Cari model atau provider" aria-label="Cari model" autocomplete="off">
+    </label>
+    <div class="filters" id="filters" role="group" aria-label="Filter kemampuan"></div>
+    <a class="navlink" id="chat-link" hidden>Buka portal chat</a>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="rail" id="rail" aria-label="Keluarga model"></nav>
+  <main id="board"><p class="empty">Memuat daftar model…</p></main>
+</div>
+
+<div class="tray" id="tray" hidden role="region" aria-label="Model dipilih">
+  <div class="tray-list" id="tray-list"></div>
+  <span class="health bad" id="tray-note" hidden>Maksimal 4 model</span>
+  <a class="btn" id="compare">Bandingkan di portal</a>
+  <button class="btn quiet" id="clear-pick" type="button">Batal</button>
+</div>
+
+<script>
+const FAMILY_ORDER = ["Gemini", "Claude", "GPT / OpenAI", "DeepSeek", "Qwen", "GLM", "Kimi", "Grok", "MiniMax", "MiMo",
+  "NVIDIA / Meta", "Combos / auto", "Other", "Audio / image / video"];
+const MAX_PICK = 4;
+const state = { models: [], q: "", caps: new Set(), healthyOnly: false, favorites: [], picked: [], chatUrl: "" };
+const $ = (id) => document.getElementById(id);
+const board = $("board"), rail = $("rail");
+
+function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-"); }
+
+function card(m) {
+  const caps = Object.keys(CAPS).map((k) => {
+    const on = m.caps.includes(k);
+    return `<span class="${on ? "on" : ""}" title="${CAPS[k].label}${on ? "" : " (tidak)"}">${CAPS[k].icon}</span>`;
+  }).join("");
+  const fav = state.favorites.includes(m.id), picked = state.picked.includes(m.id);
+  const name = `<div class="model" title="${esc(m.id)}">${esc(m.name)}</div>`;
+  const tools = m.chat ? `<span class="card-tools">
+      <button class="icon-btn pick" type="button" data-pick="${esc(m.id)}" aria-pressed="${picked}" title="Pilih untuk dibandingkan" aria-label="Pilih ${esc(m.name)} untuk dibandingkan">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/>${picked ? '<path d="m8 12 3 3 5-6"/>' : ""}</svg></button>
+      <button class="icon-btn fav" type="button" data-fav="${esc(m.id)}" aria-pressed="${fav}" title="Favorit, ikut di-pin di portal" aria-label="Favoritkan ${esc(m.name)}">${STAR}</button>
+    </span>` : `<span class="card-tools kind">bukan chat</span>`;
+  return `<article class="card${m.chat ? "" : " dim"}${picked ? " picked" : ""}" style="--prov:${provColor(m.provider)}">
+    <div class="card-top"><span class="dot"></span>${esc(m.provider_label)} ${healthBadge(m.health)}${tools}</div>
+    ${m.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(m.id)}">${name}</a>` : name}
+    <div class="caps" aria-label="Kemampuan: ${esc(m.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}</div>
+    <div class="ruler">
+      <div class="ruler-track"><div class="ruler-fill" style="width:${ctxPercent(m.context)}%"></div></div>
+      <div class="ruler-row"><span>Konteks ${fmtTokens(m.context)}</span><span>Output ${fmtTokens(m.max_output)}</span></div>
+    </div>
+  </article>`;
+}
+
+function section(title, ms, note) {
+  return `<section class="family" id="${slug(title)}"><h2>${esc(title)}</h2><p>${note}</p>
+    <div class="grid">${ms.map(card).join("")}</div></section>`;
+}
+
+function render() {
+  const q = state.q.trim().toLowerCase();
+  const shown = state.models.filter((m) =>
+    (!q || `${m.id} ${m.provider_label}`.toLowerCase().includes(q)) && [...state.caps].every((c) => m.caps.includes(c))
+    && (!state.healthyOnly || m.health?.ok));
+  const byName = (a, b) => a.provider_label.localeCompare(b.provider_label) || a.name.localeCompare(b.name);
+  const favs = shown.filter((m) => state.favorites.includes(m.id)).sort(byName);
+  const groups = FAMILY_ORDER.map((f) => [f, shown.filter((m) => m.family === f).sort(byName)]).filter(([, ms]) => ms.length);
+  const all = favs.length ? [["Favorit", favs], ...groups] : groups;
+  rail.innerHTML = all.map(([f, ms]) => `<a href="#${slug(f)}"><b>${esc(f)}</b><span>${ms.length}</span></a>`).join("");
+  board.innerHTML = all.length ? all.map(([f, ms]) => section(f, ms, f === "Favorit"
+    ? "Model favorit juga jadi model yang di-pin di portal chat."
+    : `${ms.length} model dari ${new Set(ms.map((m) => m.provider_label)).size} provider`)).join("")
+    : `<p class="empty">Tidak ada model yang cocok. Hapus kata kunci atau matikan filter.</p>`;
+  renderTray();
+}
+
+function renderTray() {
+  const tray = $("tray");
+  tray.hidden = !state.picked.length;
+  if (!state.picked.length) return;
+  $("tray-list").innerHTML = state.picked.map((id) => `<span>${esc(id)}</span>`).join("");
+  const base = portalBase(state.chatUrl);
+  $("compare").hidden = !base;
+  if (base) $("compare").href = `${base}/?models=${state.picked.map(encodeURIComponent).join(",")}`;
+  $("compare").textContent = state.picked.length > 1 ? `Bandingkan ${state.picked.length} model di portal` : "Buka di portal";
+}
+
+async function saveFavorites(ids) {
+  const before = state.favorites;
+  state.favorites = ids;
+  render();
+  try {
+    const res = await fetch("/api/favorites", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+  } catch (err) {
+    state.favorites = before;
+    render();
+    board.insertAdjacentHTML("afterbegin", `<div class="error-box">Favorit gagal disimpan: ${esc(err.message)}</div>`);
+  }
+}
+
+board.addEventListener("click", (e) => {
+  const fav = e.target.closest("[data-fav]"), pick = e.target.closest("[data-pick]");
+  if (fav) {
+    const id = fav.dataset.fav;
+    saveFavorites(state.favorites.includes(id) ? state.favorites.filter((x) => x !== id) : [...state.favorites, id]);
+  } else if (pick) {
+    const id = pick.dataset.pick;
+    if (state.picked.includes(id)) state.picked = state.picked.filter((x) => x !== id);
+    else if (state.picked.length < MAX_PICK) state.picked = [...state.picked, id];
+    else return alertTray();
+    render();
+  }
+});
+function alertTray() { $("tray-note").hidden = false; setTimeout(() => { $("tray-note").hidden = true; }, 2500); }
+$("clear-pick").addEventListener("click", () => { state.picked = []; render(); });
+
+const healthy = `<button class="filter" type="button" aria-pressed="false" data-healthy>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>Hanya yang jalan</button>`;
+$("filters").innerHTML = healthy + Object.entries(CAPS).map(([k, c]) =>
+  `<button class="filter" type="button" aria-pressed="false" data-cap="${k}">${c.icon}${c.label}</button>`).join("");
+$("filters").addEventListener("click", (e) => {
+  const btn = e.target.closest("button.filter");
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", String(btn.getAttribute("aria-pressed") !== "true"));
+  state.healthyOnly = !!document.querySelector('[data-healthy][aria-pressed="true"]');
+  state.caps = new Set([...document.querySelectorAll('.filter[data-cap][aria-pressed="true"]')].map((b) => b.dataset.cap));
+  render();
+});
+$("q").addEventListener("input", (e) => { state.q = e.target.value; render(); });
+
+loadModels().then((data) => {
+  Object.assign(state, { models: data.models, favorites: data.favorites || [], chatUrl: data.chat_url || "" });
+  const ok = data.models.filter((m) => m.health?.ok).length;
+  $("count").textContent = data.health_checked_at
+    ? `${data.models.length} model, ${ok} lolos cek ${new Date(data.health_checked_at * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}`
+    : `${data.models.length} model`;
+  const base = portalBase(state.chatUrl);
+  if (base) Object.assign($("chat-link"), { href: base, hidden: false });
+  if (!data.health_checked_at) document.querySelector("[data-healthy]").hidden = true;
+  render();
+}).catch((err) => {
+  board.innerHTML = `<div class="error-box">Daftar model gagal dimuat. Cek apakah 9Router jalan, lalu muat ulang halaman.
+    <details><summary>Detail</summary><code>${esc(err.message)}</code></details></div>`;
+});
+</script>
+</body>
+</html>

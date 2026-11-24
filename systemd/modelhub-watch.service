@@ -1,0 +1,8 @@
+[Unit]
+Description=Model hub: alert on Telegram when 9Router, the hub or the chat portal goes down
+
+[Service]
+Type=oneshot
+User=agent
+Environment=PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/agent/hermes_automation/modelhub/watch.sh

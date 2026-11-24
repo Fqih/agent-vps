@@ -1,0 +1,223 @@
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from modelhub import health, owui, server, store
+
+RAW = [
+    {"id": "ag/gemini-3.8-flash-low", "owned_by": "ag", "context_length": 1048576,
+     "capabilities": {"vision": True, "reasoning": True, "tools": True}, "thinking_levels": ["low"]},
+    {"id": "cc/claude-sonnet-5", "owned_by": "cc", "capabilities": {"contextWindow": 200000, "pdf": True}},
+    {"id": "openai/gpt-4o-transcribe", "owned_by": "openai", "capabilities": {}},
+    {"id": "flash-code", "owned_by": "combo", "capabilities": {"vision": True}},
+    {"id": "kimi/k3.1-pro", "owned_by": "kimi"},
+    {"id": "sk-sp/mystery-1", "owned_by": "sk-sp"},
+]
+
+
+class Describe(unittest.TestCase):
+    def test_family_provider_and_caps(self):
+        rows = {m["id"]: m for m in map(server.describe, RAW)}
+        gem = rows["ag/gemini-3.8-flash-low"]
+        self.assertEqual((gem["family"], gem["provider_label"], gem["name"], gem["context"]),
+                         ("Gemini", "Antigravity", "gemini-3.8-flash-low", 1048576))
+        self.assertEqual(gem["caps"], ["reasoning", "tools", "vision"])
+        self.assertEqual(rows["cc/claude-sonnet-5"]["context"], 200000)
+        self.assertFalse(rows["openai/gpt-4o-transcribe"]["chat"])
+        self.assertEqual(rows["openai/gpt-4o-transcribe"]["family"], "Audio / image / video")
+        self.assertEqual((rows["flash-code"]["family"], rows["flash-code"]["provider_label"]), ("Combos / auto", "9Router combo"))
+        self.assertEqual(rows["kimi/k3.1-pro"]["family"], "Kimi")
+        self.assertEqual((rows["sk-sp/mystery-1"]["family"], rows["sk-sp/mystery-1"]["provider_label"]), ("Other", "sk-sp"))
+
+
+class Validate(unittest.TestCase):
+    models = [server.describe(m) for m in RAW]
+
+    def ok(self, **body):
+        return server.validate(dict({"model": "ag/gemini-3.8-flash-low",
+                                     "messages": [{"role": "user", "content": "hi"}]}, **body), self.models)
+
+    def test_forwards_clean_streaming_request(self):
+        out = self.ok(temperature=5, max_tokens=99999, extra="ignored")
+        self.assertEqual(out["temperature"], 2.0)
+        self.assertEqual(out["max_tokens"], server.MAX_TOKENS)
+        self.assertTrue(out["stream"])
+        self.assertNotIn("extra", out)
+
+    def test_rejects_bad_input(self):
+        for body in ({"model": "nope"}, {"model": "openai/gpt-4o-transcribe"}, {"messages": []},
+                     {"messages": [{"role": "tool", "content": "x"}]}, {"messages": [{"role": "user", "content": 1}]},
+                     {"messages": [{"role": "user", "content": "x" * (server.MAX_PROMPT_CHARS + 1)}]}):
+            with self.assertRaises(ValueError):
+                self.ok(**body)
+
+
+class FakeUpstream:
+    def __init__(self, lines):
+        self.lines = lines
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def __iter__(self):
+        return iter(self.lines)
+
+    def read(self):
+        return json.dumps({"data": RAW}).encode()
+
+
+def temp_state(test):
+    patcher = mock.patch.object(store, "STATE_DIR", Path(tempfile.mkdtemp()))
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
+class Health(unittest.TestCase):
+    def setUp(self):
+        temp_state(self)
+        self.models = [server.describe(m) for m in RAW]
+
+    def run_check(self, failing, key="k"):
+        def probe(cfg, model_id):
+            return {"ok": False, "error": "HTTP 403"} if model_id in failing else {"ok": True, "ms": 120}
+        with mock.patch.object(health, "probe", probe), \
+                mock.patch.object(owui, "sync_hidden", return_value={"created": sorted(failing), "toggled": []}) as sync:
+            results = health.run({}, self.models, key, pause=0)
+        return results, sync
+
+    def test_records_chat_models_and_syncs_portal(self):
+        results, sync = self.run_check({"kimi/k3.1-pro"})
+        self.assertNotIn("openai/gpt-4o-transcribe", results)  # not a chat model, never probed
+        self.assertEqual(store.load("health.json", {})["results"]["kimi/k3.1-pro"]["ok"], False)
+        self.assertEqual(sync.call_args.args[1], {"kimi/k3.1-pro"})
+        self.assertEqual(store.load("owui.json", {})["created"], ["kimi/k3.1-pro"])
+
+    def test_outage_leaves_portal_alone(self):
+        _, sync = self.run_check({m["id"] for m in self.models})
+        sync.assert_not_called()
+
+    def test_no_key_no_sync(self):
+        _, sync = self.run_check(set(), key="")
+        sync.assert_not_called()
+
+
+class PortalSync(unittest.TestCase):
+    def test_hides_and_restores_only_what_it_touched(self):
+        rows = [{"id": "a", "is_active": True}, {"id": "mine", "is_active": False}, {"id": "manual", "is_active": False},
+                {"id": "off", "is_active": False}]
+        calls = []
+
+        def api(key, method, path, body=None):
+            calls.append((method, path, body))
+            return rows if path == "/api/v1/models/base" else True
+
+        with mock.patch.object(owui, "api", api):
+            managed = owui.sync_hidden("k", {"a", "new", "manual"}, {"created": ["mine"], "toggled": ["off"]})
+        self.assertEqual(managed, {"created": ["new"], "toggled": ["a"]})
+        paths = [(m, p) for m, p, _ in calls]
+        self.assertIn(("POST", "/api/v1/models/model/toggle?id=a"), paths)     # existing row switched off
+        self.assertIn(("POST", "/api/v1/models/model/toggle?id=off"), paths)   # ours, recovered, back on
+        self.assertIn(("POST", "/api/v1/models/model/delete"), paths)          # row we created, recovered
+        imported = next(b for m, p, b in calls if p == "/api/v1/models/import")
+        self.assertEqual([(r["id"], r["is_active"]) for r in imported["models"]], [("new", False)])
+        self.assertNotIn(("POST", "/api/v1/models/model/toggle?id=manual"), paths)  # hidden by hand, left alone
+
+
+class Http(unittest.TestCase):
+    def setUp(self):
+        temp_state(self)
+        server._cache.update(at=0.0, models=[])
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.httpd.cfg = {"base_url": "http://router/v1", "api_key": "secret"}
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.httpd.server_port}"
+        self.calls = []
+
+        def fake_router(cfg, path, body=None, timeout=30):
+            self.calls.append((path, body))
+            if path == "/models":
+                return FakeUpstream([])
+            return FakeUpstream([b'data: {"choices":[{"delta":{"content":"he"}}]}\n', b"\n",
+                                 b'data: {"choices":[{"delta":{"content":"llo"}}]}\n', b"data: [DONE]\n"])
+
+        patcher = mock.patch.object(server, "router", fake_router)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def post(self, body, path="/api/chat", kind="application/json"):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), headers={"Content-Type": kind})
+        return urllib.request.urlopen(req, timeout=5)
+
+    def test_index_and_models(self):
+        self.assertIn(b"Model Hub", urllib.request.urlopen(self.base + "/", timeout=5).read())
+        self.assertIn(b"Sandbox", urllib.request.urlopen(self.base + "/try?model=cc%2Fclaude-sonnet-5", timeout=5).read())
+        css = urllib.request.urlopen(self.base + "/hub.css", timeout=5)
+        self.assertTrue(css.headers["Content-Type"].startswith("text/css"))
+        data = json.loads(urllib.request.urlopen(self.base + "/api/models", timeout=5).read())
+        self.assertEqual(len(data["models"]), len(RAW))
+        self.assertNotIn("secret", json.dumps(data))
+        urllib.request.urlopen(self.base + "/api/models", timeout=5)
+        self.assertEqual([c[0] for c in self.calls], ["/models"])  # cached
+
+    def test_chat_streams_tokens(self):
+        body = self.post({"model": "cc/claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]}).read()
+        self.assertIn(b'"he"', body)
+        self.assertIn(b"[DONE]", body)
+        self.assertEqual(self.calls[-1][1]["model"], "cc/claude-sonnet-5")
+
+    def test_chat_rejects_unknown_model(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post({"model": "x/y", "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_health_and_favorites_in_catalog(self):
+        store.save("health.json", {"checked_at": 5, "results": {"kimi/k3.1-pro": {"ok": True, "ms": 9}}})
+        with mock.patch.dict("os.environ", {"OWUI_API_KEY": ""}):
+            saved = json.loads(self.post({"ids": ["kimi/k3.1-pro", "kimi/k3.1-pro"]}, "/api/favorites").read())
+        self.assertEqual(saved, {"favorites": ["kimi/k3.1-pro"], "portal_sync": False})
+        data = json.loads(urllib.request.urlopen(self.base + "/api/models", timeout=5).read())
+        self.assertEqual(data["favorites"], ["kimi/k3.1-pro"])
+        self.assertEqual(data["health_checked_at"], 5)
+        rows = {m["id"]: m for m in data["models"]}
+        self.assertEqual(rows["kimi/k3.1-pro"]["health"], {"ok": True, "ms": 9})
+        self.assertIsNone(rows["cc/claude-sonnet-5"]["health"])
+
+    def test_favorites_pin_in_portal_when_key_set(self):
+        with mock.patch.dict("os.environ", {"OWUI_API_KEY": "k"}), mock.patch.object(owui, "set_pins") as pins:
+            self.post({"ids": ["cc/claude-sonnet-5"]}, "/api/favorites").read()
+            for _ in range(50):
+                if pins.called:
+                    break
+                threading.Event().wait(0.02)
+        pins.assert_called_once_with("k", ["cc/claude-sonnet-5"])
+
+    def test_rejects_bad_favorites_and_non_json_posts(self):
+        for body, path, kind, code in (({"ids": ["x/y"]}, "/api/favorites", "application/json", 400),
+                                       ({"ids": "a"}, "/api/favorites", "application/json", 400),
+                                       ({"ids": []}, "/api/favorites", "text/plain", 415),
+                                       ({"model": "cc/claude-sonnet-5"}, "/api/chat", "application/x-www-form-urlencoded", 415)):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.post(body, path, kind)
+            self.assertEqual(ctx.exception.code, code, (path, kind))
+
+    def test_unknown_path(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(self.base + "/server.py", timeout=5)
+        self.assertEqual(ctx.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

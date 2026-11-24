@@ -58,6 +58,8 @@ NON_CHAT = re.compile(r"transcrib|realtime|whisper|tts|asr|moderation|image|vide
 ROLES = {"system", "user", "assistant"}
 
 _cache = {"at": 0.0, "models": []}
+_recheck = {"provider": None, "done": 0, "total": 0}
+_recheck_lock = threading.Lock()
 
 
 def family(model_id: str, owned_by: str) -> str:
@@ -163,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
         models, aa = rank.annotate([dict(m, health=results.get(m["id"])) for m in catalog(self.server.cfg)])
         return {"models": models, "fetched_at": _cache["at"], "chat_url": CHAT_URL,
                 "health_checked_at": health.get("checked_at"), "favorites": store.load("favorites.json", []),
-                "aa": aa, "sensitive_providers": list(SENSITIVE)}
+                "aa": aa, "sensitive_providers": list(SENSITIVE), "recheck": dict(_recheck)}
 
     def host_ok(self) -> bool:
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
@@ -216,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path not in ("/api/chat", "/api/favorites", "/api/keys"):
+        if self.path not in ("/api/chat", "/api/favorites", "/api/keys", "/api/recheck"):
             return self.send_json(404, {"error": "not found"})
         if not self.host_ok():
             return self.send_json(403, {"error": "host tidak diizinkan"})
@@ -232,6 +234,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.save_favorites(body)
         if self.path == "/api/keys":
             return self.keys_post(body)
+        if self.path == "/api/recheck":
+            return self.start_recheck(body)
         try:
             request = validate(body, catalog(self.server.cfg))
         except SecretsFound as err:
@@ -269,6 +273,35 @@ class Handler(BaseHTTPRequestHandler):
         if key:
             threading.Thread(target=pin_favorites, args=(key, ids), daemon=True).start()
         self.send_json(200, {"favorites": ids, "portal_sync": bool(key)})
+
+
+    def start_recheck(self, body) -> None:
+        """Re-probe one provider's failing models in the background; progress shows in /api/models."""
+        provider = body.get("provider") if isinstance(body, dict) else None
+        models = [m for m in catalog(self.server.cfg) if m["chat"] and m["provider"] == provider]
+        if not models:
+            return self.send_json(400, {"error": "provider tidak dikenal"})
+        results = store.load("health.json", {}).get("results", {})
+        ids = [m["id"] for m in models if not (results.get(m["id"]) or {}).get("ok")]
+        if not ids:
+            return self.send_json(200, {"provider": provider, "total": 0})
+        with _recheck_lock:
+            if _recheck["provider"]:
+                return self.send_json(409, {"error": f"cek ulang {_recheck['provider']} masih jalan"})
+            _recheck.update(provider=provider, done=0, total=len(ids))
+        threading.Thread(target=run_recheck, args=(self.server.cfg, ids), daemon=True).start()
+        self.send_json(202, dict(_recheck))
+
+
+def run_recheck(cfg: dict, ids: list) -> None:
+    from modelhub import health  # health imports this module
+    try:
+        health.recheck(cfg, ids, os.environ.get("OWUI_API_KEY", ""),
+                       progress=lambda done: _recheck.update(done=done))
+    except Exception:
+        log.exception("recheck failed")
+    finally:
+        _recheck.update(provider=None, done=0, total=0)
 
 
 def install_guard(key: str) -> None:

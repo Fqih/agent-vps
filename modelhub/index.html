@@ -113,6 +113,7 @@ function render() {
     ? "Model favorit juga jadi model yang di-pin di portal chat."
     : `${gs.length} model`)).join("")
     : `<p class="empty">Tidak ada model yang cocok. Hapus kata kunci atau matikan filter.</p>`)
+    + recheckBar(routes)
     + (down.length ? `<details class="family downtime" id="downtime"${state.downOpen ? " open" : ""}>
       <summary><h2>Downtime</h2><span>${down.length} model</span></summary>
       <p>Model ini gagal di cek harian terakhir, biasanya karena login provider kedaluwarsa, kuota habis, atau provider sedang bermasalah.
@@ -120,6 +121,44 @@ function render() {
       <div class="grid">${down.sort(byScore).map(card).join("")}</div></details>` : "")
     + (state.aa?.fetched_at ? `<p class="credit">${AA_CREDIT(state.aa)}</p>` : "");
   renderTray();
+}
+
+// one button per provider with failing routes, e.g. right after re-logging Claude Code in 9Router
+function recheckBar(routes) {
+  const failing = new Map();
+  routes.filter((m) => m.chat && m.health && !m.health.ok)
+    .forEach((m) => failing.set(m.provider, [m.provider_label, (failing.get(m.provider)?.[1] || 0) + 1]));
+  if (!failing.size) return "";
+  const run = state.recheck?.provider;
+  const status = run ? `<span class="recheck-status" role="status">Mengecek ${esc(failing.get(run)?.[0] || run)}
+    ${state.recheck.done}/${state.recheck.total}</span>` : "";
+  return `<div class="recheck"><p>Baru login ulang atau isi kuota? Cek ulang provider-nya tanpa menunggu cek harian.</p>
+    <div>${[...failing].map(([p, [label, n]]) => `<button type="button" class="filter" data-recheck="${esc(p)}"${run ? " disabled" : ""}>
+    Cek ulang ${esc(label)} (${n})</button>`).join("")}${status}</div></div>`;
+}
+
+async function startRecheck(provider) {
+  try {
+    const res = await fetch("/api/recheck", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    state.recheck = data.total ? data : null;
+    render();
+    pollRecheck();
+  } catch (err) {
+    board.insertAdjacentHTML("afterbegin", `<div class="error-box">Cek ulang gagal dimulai: ${esc(err.message)}</div>`);
+  }
+}
+
+async function pollRecheck() {
+  await new Promise((r) => setTimeout(r, 3000));
+  try {
+    const data = await loadModels();
+    Object.assign(state, { models: data.models, recheck: data.recheck });
+    render();
+  } catch { /* keep polling, the next round may succeed */ }
+  if (state.recheck?.provider) pollRecheck();
 }
 
 function renderTray() {
@@ -151,6 +190,8 @@ async function saveFavorites(ids) {
 }
 
 board.addEventListener("click", (e) => {
+  const recheck = e.target.closest("[data-recheck]");
+  if (recheck) return startRecheck(recheck.dataset.recheck);
   const fav = e.target.closest("[data-fav]"), pick = e.target.closest("[data-pick]");
   if (fav) {
     const g = state.byKey.get(fav.dataset.fav), ids = g.routes.map((r) => r.id);
@@ -199,11 +240,12 @@ applyMode();
 
 loadModels().then((data) => {
   Object.assign(state, { models: data.models, favorites: data.favorites || [], chatUrl: data.chat_url || "",
-    aa: data.aa, sensitiveProviders: data.sensitive_providers || [] });
+    aa: data.aa, sensitiveProviders: data.sensitive_providers || [], recheck: data.recheck });
   if (!data.aa?.fetched_at) { state.group = "family"; $("group").value = "family"; }
   const base = portalBase(state.chatUrl);
   if (base) Object.assign($("chat-link"), { href: base, hidden: false });
   render();
+  if (state.recheck?.provider) pollRecheck();
 }).catch((err) => {
   board.innerHTML = `<div class="error-box">Daftar model gagal dimuat. Cek apakah 9Router jalan, lalu muat ulang halaman.
     <details><summary>Detail</summary><code>${esc(err.message)}</code></details></div>`;

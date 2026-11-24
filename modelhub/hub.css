@@ -193,3 +193,9 @@ label.field { display: grid; align-content: start; gap: 6px; font-size: 13px; fo
 .copy-row input { flex: 1; min-width: 0; font: 13px var(--mono); padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
 .hint { color: var(--muted); font-size: 13px; }
 @media (max-width: 860px) { .key-form { grid-template-columns: 1fr; } }
+.recheck { border-top: 1px solid var(--line); padding-top: 20px; margin-top: 8px; }
+.recheck p { margin: 0 0 10px; color: var(--muted); }
+.recheck div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.recheck button:disabled { opacity: .5; cursor: progress; }
+.recheck-status { font-size: 13px; color: var(--warn); font-variant-numeric: tabular-nums; }
+.recheck + .downtime { border-top: 0; padding-top: 12px; }

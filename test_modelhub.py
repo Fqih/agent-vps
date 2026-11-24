@@ -237,6 +237,18 @@ class Health(unittest.TestCase):
         _, sync = self.run_check(set(), key="")
         sync.assert_not_called()
 
+    def test_recheck_merges_only_given_models(self):
+        store.save("health.json", {"checked_at": 5, "results": {
+            "cc/claude-sonnet-5": {"ok": False, "error": "HTTP 401"}, "kimi/k3.1-pro": {"ok": True, "ms": 9}}})
+        done = []
+        with mock.patch.object(health, "probe", return_value={"ok": True, "ms": 50}) as probe:
+            health.recheck({}, ["cc/claude-sonnet-5"], "", pause=0, progress=done.append)
+        probe.assert_called_once_with({}, "cc/claude-sonnet-5")
+        saved = store.load("health.json", {})
+        self.assertEqual((saved["checked_at"], done), (5, [1]))
+        self.assertTrue(saved["results"]["cc/claude-sonnet-5"]["ok"])
+        self.assertEqual(saved["results"]["kimi/k3.1-pro"], {"ok": True, "ms": 9})
+
 
 class PortalSync(unittest.TestCase):
     def test_hides_and_restores_only_what_it_touched(self):
@@ -330,6 +342,20 @@ class Http(unittest.TestCase):
         self.assertIsNone(rows["cc/claude-sonnet-5"]["health"])
         self.assertEqual((rows["kimi/k3.1-pro"]["aa"]["tier"], data["aa"]["version"]), ("S", 5))
         self.assertEqual(data["sensitive_providers"], ["cc", "cx"])
+
+    def test_recheck_probes_failing_routes_of_one_provider(self):
+        store.save("health.json", {"results": {"cc/claude-sonnet-5": {"ok": False, "error": "HTTP 401"}}})
+        started = threading.Event()
+        with mock.patch.object(server, "run_recheck", side_effect=lambda cfg, ids: started.set()) as run:
+            reply = json.loads(self.post({"provider": "cc"}, "/api/recheck").read())
+            started.wait(2)
+        server._recheck.update(provider=None, done=0, total=0)
+        failing = [m["id"] for m in map(server.describe, RAW) if m["chat"] and m["provider"] == "cc"]
+        self.assertEqual(reply["provider"], "cc")
+        self.assertEqual(run.call_args.args[1], failing)  # cc routes with no passing result
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post({"provider": "nope"}, "/api/recheck")
+        self.assertEqual(ctx.exception.code, 400)
 
     def test_favorites_pin_in_portal_when_key_set(self):
         with mock.patch.dict("os.environ", {"OWUI_API_KEY": "k"}), mock.patch.object(owui, "set_pins") as pins:

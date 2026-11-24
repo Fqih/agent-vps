@@ -45,7 +45,7 @@
 const FAMILY_ORDER = ["Gemini", "Claude", "GPT / OpenAI", "DeepSeek", "Qwen", "GLM", "Kimi", "Grok", "MiniMax", "MiMo",
   "NVIDIA / Meta", "Combos / auto", "Other", "Audio / image / video"];
 const MAX_PICK = 4;
-const state = { models: [], byKey: new Map(), q: "", caps: new Set(), healthyOnly: false, favorites: [], picked: [], chatUrl: "",
+const state = { models: [], byKey: new Map(), q: "", caps: new Set(), favorites: [], picked: [], chatUrl: "",
   mode: getMode(), group: "tier", aa: null, sensitiveProviders: [] };
 const $ = (id) => document.getElementById(id);
 const board = $("board"), rail = $("rail");
@@ -91,23 +91,33 @@ function render() {
   state.byKey = new Map(all.map((g) => [g.key, g]));
   const shown = all.filter((g) =>
     (!q || `${g.name} ${g.key} ${g.routes.map((r) => r.provider_label).join(" ")}`.toLowerCase().includes(q))
-    && [...state.caps].every((c) => g.caps.includes(c)) && (!state.healthyOnly || g.health?.ok));
+    && [...state.caps].every((c) => g.caps.includes(c)));
+  // every checked route failed the daily check: listed apart under Downtime, out of the tiers
+  const isDown = (g) => g.chat && g.health && !g.health.ok;
+  const down = shown.filter(isDown);
+  const live = shown.filter((g) => !isDown(g));
   const byName = (a, b) => a.name.localeCompare(b.name);
   const byScore = (a, b) => (b.aa?.score ?? -1) - (a.aa?.score ?? -1) || byName(a, b);
-  const favs = shown.filter((g) => g.routes.some((r) => state.favorites.includes(r.id))).sort(byScore);
+  const favs = live.filter((g) => g.routes.some((r) => state.favorites.includes(r.id))).sort(byScore);
   const groups = state.group === "tier"
-    ? TIER_ORDER.map((t) => [TIER_LABEL[t], shown.filter((g) => (g.aa?.tier || "?") === t).sort(byScore)])
-    : FAMILY_ORDER.map((f) => [f, shown.filter((g) => g.family === f).sort(byName)]);
+    ? TIER_ORDER.map((t) => [TIER_LABEL[t], live.filter((g) => (g.aa?.tier || "?") === t).sort(byScore)])
+    : FAMILY_ORDER.map((f) => [f, live.filter((g) => g.family === f).sort(byName)]);
   const sections = [...(favs.length ? [["Favorit", favs]] : []), ...groups.filter(([, gs]) => gs.length)];
   const notice = state.mode === "sensitive" ? `<p class="notice">Mode sensitif: hanya jalur yang kamu izinkan
     (${esc(state.sensitiveProviders.join(", ") || "belum ada")}). Data tetap dikirim ke provider itu, jadi pastikan
     pengaturan training di akunnya sudah dimatikan. <a href="/docs#mode">Baca selengkapnya</a></p>` : "";
-  $("count").textContent = `${all.length} model`;
-  rail.innerHTML = sections.map(([f, gs]) => `<a href="#${slug(f)}"><b>${esc(f)}</b><span>${gs.length}</span></a>`).join("");
+  $("count").textContent = `${all.length - all.filter(isDown).length} model aktif`;
+  rail.innerHTML = sections.map(([f, gs]) => `<a href="#${slug(f)}"><b>${esc(f)}</b><span>${gs.length}</span></a>`).join("")
+    + (down.length ? `<a href="#downtime" class="rail-down"><b>Downtime</b><span>${down.length}</span></a>` : "");
   board.innerHTML = notice + (sections.length ? sections.map(([f, gs]) => section(f, gs, f === "Favorit"
     ? "Model favorit juga jadi model yang di-pin di portal chat."
     : `${gs.length} model`)).join("")
     : `<p class="empty">Tidak ada model yang cocok. Hapus kata kunci atau matikan filter.</p>`)
+    + (down.length ? `<details class="family downtime" id="downtime"${state.downOpen ? " open" : ""}>
+      <summary><h2>Downtime</h2><span>${down.length} model</span></summary>
+      <p>Model ini gagal di cek harian terakhir, biasanya karena login provider kedaluwarsa, kuota habis, atau provider sedang bermasalah.
+        Arahkan kursor ke label Downtime untuk melihat alasannya. Model kembali ke daftar utama setelah lolos cek berikutnya.</p>
+      <div class="grid">${down.sort(byScore).map(card).join("")}</div></details>` : "")
     + (state.aa?.fetched_at ? `<p class="credit">${AA_CREDIT(state.aa)}</p>` : "");
   renderTray();
 }
@@ -157,19 +167,22 @@ board.addEventListener("click", (e) => {
 function alertTray() { $("tray-note").hidden = false; setTimeout(() => { $("tray-note").hidden = true; }, 2500); }
 $("clear-pick").addEventListener("click", () => { state.picked = []; render(); });
 
-const healthy = `<button class="filter" type="button" aria-pressed="false" data-healthy>
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>Hanya yang jalan</button>`;
-$("filters").innerHTML = healthy + Object.entries(CAPS).map(([k, c]) =>
+$("filters").innerHTML = Object.entries(CAPS).map(([k, c]) =>
   `<button class="filter" type="button" aria-pressed="false" data-cap="${k}">${c.icon}${c.label}</button>`).join("");
 $("filters").addEventListener("click", (e) => {
   const btn = e.target.closest("button.filter");
   if (!btn) return;
   btn.setAttribute("aria-pressed", String(btn.getAttribute("aria-pressed") !== "true"));
-  state.healthyOnly = !!document.querySelector('[data-healthy][aria-pressed="true"]');
   state.caps = new Set([...document.querySelectorAll('.filter[data-cap][aria-pressed="true"]')].map((b) => b.dataset.cap));
   render();
 });
 $("q").addEventListener("input", (e) => { state.q = e.target.value; render(); });
+board.addEventListener("toggle", (e) => { if (e.target.id === "downtime") state.downOpen = e.target.open; }, true);
+rail.addEventListener("click", (e) => {
+  if (!e.target.closest(".rail-down")) return;
+  state.downOpen = true;
+  $("downtime").open = true;
+});
 document.querySelector(".modes").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-mode]");
   if (!btn) return;
@@ -190,7 +203,6 @@ loadModels().then((data) => {
   if (!data.aa?.fetched_at) { state.group = "family"; $("group").value = "family"; }
   const base = portalBase(state.chatUrl);
   if (base) Object.assign($("chat-link"), { href: base, hidden: false });
-  if (!data.health_checked_at) document.querySelector("[data-healthy]").hidden = true;
   render();
 }).catch((err) => {
   board.innerHTML = `<div class="error-box">Daftar model gagal dimuat. Cek apakah 9Router jalan, lalu muat ulang halaman.

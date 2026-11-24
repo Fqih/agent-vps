@@ -54,7 +54,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .rail a:hover { background: var(--sunk); color: var(--ink); }
 .rail a b { font-weight: 500; color: var(--ink); }
 .rail a span { font-variant-numeric: tabular-nums; }
-.family { scroll-margin-top: 84px; margin-bottom: 36px; }
+.family { scroll-margin-top: 130px; margin-bottom: 36px; }
 .family h2 { font-size: 22px; letter-spacing: -0.02em; margin: 0 0 4px; }
 .family p { color: var(--muted); margin: 0 0 14px; font-size: 14px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
@@ -91,6 +91,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .select { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); padding: 6px 10px; font-size: 13px; }
 .notice { margin: 0 0 20px; padding: 10px 14px; border-radius: 10px; background: var(--warn-soft); border: 1px solid var(--warn);
   font-size: 14px; max-width: 80ch; }
+.downtime { border-top: 1px solid var(--line); padding-top: 24px; }
+.downtime summary { display: flex; align-items: baseline; gap: 12px; cursor: pointer; list-style: none; }
+.downtime summary::-webkit-details-marker { display: none; }
+.downtime summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+.downtime[open] summary::before { transform: rotate(90deg); }
+.downtime summary h2 { margin: 0; }
+.downtime summary span { color: var(--muted); font-size: 14px; }
+.downtime > p { margin-top: 10px; max-width: 80ch; }
+.downtime .card { opacity: .75; }
+.rail-down { margin-top: 10px; }
+.rail-down b { color: var(--danger) !important; }
 .credit { color: var(--muted); font-size: 13px; margin: 24px 0 0; max-width: 80ch; }
 .chip-sensitive { font-size: 12px; padding: 1px 7px; border-radius: 6px; background: var(--warn-soft); color: var(--ink); }
 .tray { position: fixed; left: 16px; right: 16px; bottom: 18px; width: fit-content; margin: 0 auto; z-index: 6; display: flex; flex-wrap: wrap;

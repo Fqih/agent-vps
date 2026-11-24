@@ -210,7 +210,7 @@ $("route").addEventListener("change", (e) => fillModels(e.target.value));
 function groupOf(m) { return groups.find((g) => g.key === routeKey(m.id)); }
 
 function routeLabel(r) {
-  const notes = [r.health ? (r.health.ok ? "jalan" : "gagal cek") : "", r.sensitive ? "NDA" : ""].filter(Boolean);
+  const notes = [r.health ? (r.health.ok ? "jalan" : "downtime") : "", r.sensitive ? "NDA" : ""].filter(Boolean);
   return `${r.provider_label}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 }
 

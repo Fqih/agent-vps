@@ -48,7 +48,7 @@ function portalBase(chatUrl) {
 function healthBadge(h) {
   if (!h) return "";
   if (h.ok) return `<span class="health ok" title="Lolos health check">${(h.ms / 1000).toFixed(1)} dtk</span>`;
-  return `<span class="health bad" title="${esc(h.error || "gagal")}">Gagal</span>`;
+  return `<span class="health bad" title="${esc(h.error || "gagal cek harian")}">Downtime</span>`;
 }
 
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';

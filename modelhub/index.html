@@ -116,8 +116,8 @@ function render() {
     + recheckBar(routes)
     + (down.length ? `<details class="family downtime" id="downtime"${state.downOpen ? " open" : ""}>
       <summary><h2>Downtime</h2><span>${down.length} model</span></summary>
-      <p>Model ini gagal di cek harian terakhir, biasanya karena login provider kedaluwarsa, kuota habis, atau provider sedang bermasalah.
-        Arahkan kursor ke label Downtime untuk melihat alasannya. Model kembali ke daftar utama setelah lolos cek berikutnya.</p>
+      <p>Model ini gagal di cek terakhir. <b>Kuota habis</b> biasanya pulih sendiri dalam beberapa jam, <b>Perlu login</b> berarti
+        login provider di 9Router kedaluwarsa. Arahkan kursor ke label untuk melihat pesan aslinya. Model kembali ke daftar utama setelah lolos cek berikutnya.</p>
       <div class="grid">${down.sort(byScore).map(card).join("")}</div></details>` : "")
     + (state.aa?.fetched_at ? `<p class="credit">${AA_CREDIT(state.aa)}</p>` : "");
   renderTray();

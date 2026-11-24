@@ -79,6 +79,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .health { font-size: 12px; font-variant-numeric: tabular-nums; padding: 1px 7px; border-radius: 6px; }
 .health.ok { color: var(--good); background: var(--good-soft); }
 .health.bad { color: var(--danger); background: var(--danger-soft); }
+.health.quota { color: var(--warn); background: var(--warn-soft); }
 .score { margin-left: auto; display: inline-flex; gap: 5px; align-items: baseline; font-size: 12px;
   font-variant-numeric: tabular-nums; color: var(--muted); }
 .score b { font-size: 12px; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 5px; color: #fff; }

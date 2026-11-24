@@ -45,10 +45,19 @@ function portalBase(chatUrl) {
   return (chatUrl || "").replace(/\/$/, "");
 }
 
+// why a check failed, from the provider's error text: a rate limit usually clears on its own, a login does not
+function failReason(h) {
+  const e = h?.error || "";
+  if (/\b429\b|rate.?limit|quota|too many requests/i.test(e)) return { cls: "quota", label: "Kuota habis" };
+  if (/\b40[13]\b|expired|unauthori[sz]ed|invalid.*token/i.test(e)) return { cls: "bad", label: "Perlu login" };
+  return { cls: "bad", label: "Downtime" };
+}
+
 function healthBadge(h) {
   if (!h) return "";
   if (h.ok) return `<span class="health ok" title="Lolos health check">${(h.ms / 1000).toFixed(1)} dtk</span>`;
-  return `<span class="health bad" title="${esc(h.error || "gagal cek harian")}">Downtime</span>`;
+  const why = failReason(h);
+  return `<span class="health ${why.cls}" title="${esc(h.error || "gagal cek harian")}">${why.label}</span>`;
 }
 
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';
@@ -84,13 +93,17 @@ const ACRONYMS = { gpt: "GPT", glm: "GLM", oss: "OSS", vl: "VL", ai: "AI", xhigh
 const EFFORT_SUFFIX = /-(minimal|low|medium|high|xhigh|max)$/;
 const titleWord = (w) => ACRONYMS[w] || w.charAt(0).toUpperCase() + w.slice(1);
 
-// "Gemini 4 Neon High": the AA base name when known, plus the thinking level and 1M marker from the id
+// "Gemini 4 Neon High": the AA base name when known, plus the thinking level, variant and 1M marker from the id
+// (AA scores -review/-highspeed variants as their base model, so the suffix must come from the id)
+const VARIANT_SUFFIX = /-(review|highspeed)$/;
 function displayName(key, aa) {
   const long = /\[1m\]$/.test(key);
-  const bare = key.replace(/\[1m\]$/, "");
+  let bare = key.replace(/\[1m\]$/, "");
+  const variant = (bare.match(VARIANT_SUFFIX) || [])[1];
+  if (aa && variant) bare = bare.replace(VARIANT_SUFFIX, "");
   const effort = (bare.match(EFFORT_SUFFIX) || [])[1];
   const base = aa ? aa.name.replace(/\s*\(.*\)$/, "") : (effort ? bare.replace(EFFORT_SUFFIX, "") : bare).split("-").map(titleWord).join(" ");
-  return [base, effort && titleWord(effort), long && "1M"].filter(Boolean).join(" ");
+  return [base, effort && titleWord(effort), aa && variant && titleWord(variant), long && "1M"].filter(Boolean).join(" ");
 }
 
 function groupModels(models) {

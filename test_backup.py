@@ -14,6 +14,7 @@ class Main(unittest.TestCase):
                 mock.patch.object(backup, "DBS", {"a": dest / "a.sqlite"}), \
                 mock.patch.object(backup, "snapshot", side_effect=snapshot_error, return_value=dest / "a.gz"), \
                 mock.patch.object(backup, "router_config", return_value=dest / "c.tar.gz"), \
+                mock.patch.object(backup, "open_webui", return_value=dest / "o.tar.gz"), \
                 mock.patch("digest.load_env", return_value={}), \
                 mock.patch("hub.notify.publish") as publish, \
                 mock.patch("tg.send"):

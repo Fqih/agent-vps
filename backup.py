@@ -3,6 +3,7 @@
 import gzip
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tarfile
 from datetime import date
@@ -58,6 +59,45 @@ def router_config(day_dir: Path) -> Path:
             if member.isfile():
                 tar.extractfile(member).read()
     return out
+OWUI = "open-webui"  # chat portal container; its data lives in a root-owned Docker volume
+OWUI_SNAPSHOT = """
+import shutil, sqlite3
+from pathlib import Path
+out = Path('/tmp/owui-backup'); shutil.rmtree(out, ignore_errors=True); out.mkdir()
+with sqlite3.connect('file:/app/backend/data/webui.db?mode=ro', uri=True) as s, sqlite3.connect(out / 'webui.sqlite') as d:
+    s.backup(d)
+"""
+
+
+def open_webui(day_dir: Path) -> Path:
+    """Chats, accounts, notes and uploaded files of the chat portal, copied out through docker exec."""
+    docker = ["docker", "exec", OWUI]
+    subprocess.run([*docker, "python3", "-c", OWUI_SNAPSHOT], check=True, capture_output=True, timeout=300)
+    out = day_dir / "open-webui.tar.gz"
+    try:
+        with open(out, "wb") as f:
+            subprocess.run([*docker, "tar", "czf", "-", "-C", "/tmp/owui-backup", "webui.sqlite",
+                            "-C", "/app/backend/data", "uploads"], stdout=f, check=True, timeout=600)
+    finally:
+        subprocess.run([*docker, "rm", "-rf", "/tmp/owui-backup"], capture_output=True, timeout=60)
+    out.chmod(0o600)
+    tmp = day_dir / "webui.verify"
+    try:  # verify: every member reads back and the database passes quick_check
+        with tarfile.open(out) as tar:
+            for member in tar.getmembers():
+                if member.isfile():
+                    data = tar.extractfile(member).read()
+                    if member.name.endswith("webui.sqlite"):
+                        tmp.write_bytes(data)
+        with sqlite3.connect(f"file:{tmp}?immutable=1", uri=True) as db:
+            result = db.execute("pragma quick_check").fetchone()[0]
+        if result != "ok":
+            raise sqlite3.DatabaseError(f"quick_check: {result}")
+    finally:
+        tmp.unlink(missing_ok=True)
+    return out
+
+
 def main() -> int:
     day_dir = DEST / date.today().isoformat()
     day_dir.mkdir(parents=True, exist_ok=True)
@@ -73,6 +113,11 @@ def main() -> int:
         print(f"9router-config: {router_config(day_dir)}")
     except OSError as err:
         print(f"9router-config: GAGAL {err}", file=sys.stderr)
+        failed += 1
+    try:
+        print(f"open-webui: {open_webui(day_dir)}")
+    except (OSError, subprocess.SubprocessError, sqlite3.Error, tarfile.TarError) as err:
+        print(f"open-webui: GAGAL {err}", file=sys.stderr)
         failed += 1
     for old in sorted(p for p in DEST.iterdir() if p.is_dir())[:-KEEP]:
         shutil.rmtree(old)

@@ -73,3 +73,48 @@ function setMode(mode) {
 const AA_CREDIT = (meta) => meta?.fetched_at
   ? `Skor kecerdasan dari <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> Intelligence Index v${esc(meta.version)}, diperbarui ${new Date(meta.fetched_at * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}. Tanda ≈ berarti skor model dasarnya.`
   : "";
+
+// One card per model name: the same model reached through several providers ("jalur") is grouped,
+// so the UI shows names first and provider prefixes only where they matter (sandbox, docs, API).
+function routeKey(id) {
+  return id.split("/").pop().toLowerCase().replace(/(:free|:cloud|-free)$/, "");
+}
+
+const ACRONYMS = { gpt: "GPT", glm: "GLM", oss: "OSS", vl: "VL", ai: "AI", xhigh: "XHigh" };
+const EFFORT_SUFFIX = /-(minimal|low|medium|high|xhigh|max)$/;
+const titleWord = (w) => ACRONYMS[w] || w.charAt(0).toUpperCase() + w.slice(1);
+
+// "Gemini 4 Neon High": the AA base name when known, plus the thinking level and 1M marker from the id
+function displayName(key, aa) {
+  const long = /\[1m\]$/.test(key);
+  const bare = key.replace(/\[1m\]$/, "");
+  const effort = (bare.match(EFFORT_SUFFIX) || [])[1];
+  const base = aa ? aa.name.replace(/\s*\(.*\)$/, "") : (effort ? bare.replace(EFFORT_SUFFIX, "") : bare).split("-").map(titleWord).join(" ");
+  return [base, effort && titleWord(effort), long && "1M"].filter(Boolean).join(" ");
+}
+
+function groupModels(models) {
+  const map = new Map();
+  for (const m of models) {
+    const k = routeKey(m.id);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(m);
+  }
+  return [...map].map(([key, routes]) => {
+    const aa = routes.find((r) => r.aa && !r.aa.approx)?.aa || routes.find((r) => r.aa)?.aa || null;
+    const ok = routes.filter((r) => r.health?.ok);
+    const max = (f) => Math.max(0, ...routes.map((r) => r[f] || 0)) || null;
+    return {
+      key, name: displayName(key, aa), routes, aa, family: routes[0].family,
+      chat: routes.some((r) => r.chat), sensitive: routes.some((r) => r.sensitive),
+      caps: [...new Set(routes.flatMap((r) => r.caps))], context: max("context"), max_output: max("max_output"),
+      health: ok.length ? { ok: true, ms: Math.min(...ok.map((r) => r.health.ms)) } : routes.find((r) => r.health)?.health || null,
+    };
+  });
+}
+
+// the route a click opens: healthy first, then allowed for sensitive data
+function bestRoute(group) {
+  const pool = group.routes.filter((r) => r.chat);
+  return pool.find((r) => r.health?.ok && r.sensitive) || pool.find((r) => r.health?.ok) || pool[0] || group.routes[0];
+}

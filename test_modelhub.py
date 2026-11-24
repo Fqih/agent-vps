@@ -8,7 +8,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from modelhub import guard, health, owui, rank, server, store
+from http.server import BaseHTTPRequestHandler
+
+from modelhub import guard, health, keys, owui, rank, server, store
 
 RAW = [
     {"id": "ag/gemini-3.8-flash-low", "owned_by": "ag", "context_length": 1048576,
@@ -91,6 +93,64 @@ class Guard(unittest.TestCase):
         self.assertIn("SENSITIVE_PREFIXES = ('cc/',)", source)
         self.assertEqual([p for m, p, b in calls][-2:], ["/api/v1/functions/id/sensitive_guard/toggle",
                                                          "/api/v1/functions/id/sensitive_guard/toggle/global"])
+
+
+class FakeDashboard(BaseHTTPRequestHandler):
+    """9Router dashboard stand-in: /api/keys needs the session cookie from /api/auth/login."""
+    created = []
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, data, cookie=None):
+        body = json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/auth/login":
+            if body["password"] != "pw":
+                return self.reply(401, {"error": "Invalid password"})
+            return self.reply(200, {"success": True}, "auth_token=t; Path=/; HttpOnly")
+        if "auth_token=t" not in (self.headers.get("Cookie") or ""):
+            return self.reply(401, {"error": "Unauthorized"})
+        self.created.append(body["name"])
+        return self.reply(201, {"key": "sk-9r-abcdefghijklmnop1234", "name": body["name"], "id": "k1"})
+
+    def do_GET(self):
+        if "auth_token=t" not in (self.headers.get("Cookie") or ""):
+            return self.reply(401, {"error": "Unauthorized"})
+        return self.reply(200, {"keys": [{"id": "k1", "name": "app", "key": "sk-9r-abcdefghijklmnop1234"}]})
+
+
+class Keys(unittest.TestCase):
+    def setUp(self):
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeDashboard)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        patcher = mock.patch.object(keys, "ROUTER_ROOT", f"http://127.0.0.1:{self.httpd.server_port}")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def test_login_then_list_masked_and_create(self):
+        self.assertEqual(keys.list_keys("pw"), [{"id": "k1", "name": "app", "key": "sk-9r-…1234", "created_at": None}])
+        self.assertEqual(keys.create_key("pw", "laptop script")["key"], "sk-9r-abcdefghijklmnop1234")
+        self.assertEqual(FakeDashboard.created[-1], "laptop script")
+
+    def test_bad_password_and_bad_name(self):
+        with self.assertRaises(keys.LoginFailed):
+            keys.list_keys("wrong")
+        with self.assertRaises(ValueError):
+            keys.create_key("pw", "<script>")
 
 
 class Validate(unittest.TestCase):
@@ -288,6 +348,28 @@ class Http(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 self.post(body, path, kind)
             self.assertEqual(ctx.exception.code, code, (path, kind))
+
+    def test_docs_and_keys_endpoints(self):
+        self.assertIn(b"API key", urllib.request.urlopen(self.base + "/docs", timeout=5).read())
+        with mock.patch.dict("os.environ", {"ROUTER_DASHBOARD_PASSWORD": ""}):
+            self.assertEqual(json.loads(urllib.request.urlopen(self.base + "/api/keys", timeout=5).read()),
+                             {"enabled": False, "keys": []})
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.post({"name": "x"}, "/api/keys")
+            self.assertEqual(ctx.exception.code, 409)
+        with mock.patch.dict("os.environ", {"ROUTER_DASHBOARD_PASSWORD": "pw"}), \
+                mock.patch.object(keys, "create_key", return_value={"id": "k1", "name": "x", "key": "sk-full"}) as create:
+            created = json.loads(self.post({"name": "x"}, "/api/keys").read())
+        self.assertEqual((created["key"], create.call_args.args), ("sk-full", ("pw", "x")))
+
+    def test_rejects_foreign_host(self):
+        with mock.patch.object(server, "HOSTS", {"agent-vps"}):
+            req = urllib.request.Request(self.base + "/api/keys", headers={"Host": "evil.example"})
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 403)
+            req = urllib.request.Request(self.base + "/api/keys", headers={"Host": "agent-vps:8095"})
+            self.assertEqual(urllib.request.urlopen(req, timeout=5).status, 200)
 
     def test_unknown_path(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:

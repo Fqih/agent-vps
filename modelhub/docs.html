@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs · Model Hub</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/hub.css">
+<script src="/hub.js"></script>
+</head>
+<body>
+<header class="bar">
+  <div class="bar-inner">
+    <a class="brand" href="/">Model Hub<span>Docs</span></a>
+    <nav class="navlinks"><a href="/">Katalog</a><a href="/try">Sandbox</a><a id="chat-link" hidden>Portal chat</a></nav>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="rail" aria-label="Isi dokumen">
+    <a href="#mulai"><b>Mulai</b></a>
+    <a href="#katalog"><b>Membaca katalog</b></a>
+    <a href="#jalur"><b>Nama model dan jalur</b></a>
+    <a href="#mode"><b>Mode Publik dan Sensitif</b></a>
+    <a href="#api"><b>Memakai API</b></a>
+    <a href="#keys"><b>API key</b></a>
+    <a href="#data"><b>Sumber data</b></a>
+  </nav>
+
+  <main class="doc">
+    <section id="mulai">
+      <h1>Cara memakai Model Hub</h1>
+      <p>Model Hub menampilkan semua model yang bisa dipakai lewat 9Router di VPS ini. Ada tiga tempat:</p>
+      <ul>
+        <li><b>Katalog</b> untuk mencari dan membandingkan model.</li>
+        <li><b>Sandbox</b> untuk mencoba satu model dengan cepat, tanpa menyimpan riwayat.</li>
+        <li><b>Portal chat</b> (Open WebUI) untuk chat harian, dokumen, dan catatan. Riwayatnya tersimpan dan ikut backup.</li>
+      </ul>
+      <p>Semuanya hanya bisa dibuka dari perangkat di tailnet kamu.</p>
+    </section>
+
+    <section id="katalog">
+      <h2>Membaca katalog</h2>
+      <dl class="defs">
+        <dt>Tier S sampai D</dt><dd>Urutan kecerdasan dari skor Artificial Analysis Intelligence Index. Tier dihitung dari skor model terbaik: S paling tidak 85% dari skor tertinggi, A 70%, B 50%, C 30%, sisanya D. Tanda ≈ berarti skor diambil dari model dasarnya karena varian ini tidak dinilai sendiri. "Belum dinilai" berarti modelnya tidak ada di data gratis Artificial Analysis.</dd>
+        <dt>Label waktu atau Gagal</dt><dd>Hasil cek harian jam 04.30: setiap jalur dikirimi prompt kecil. Angkanya waktu jawab tercepat. Arahkan kursor ke "Gagal" untuk melihat alasannya. Filter "Hanya yang jalan" menyembunyikan yang gagal.</dd>
+        <dt>Ikon kemampuan</dt><dd>Gambar, reasoning, tools, PDF, web search, audio. Ikon terang berarti didukung.</dd>
+        <dt>Bintang</dt><dd>Favorit. Model favorit muncul paling atas dan jadi model yang di-pin di portal chat.</dd>
+        <dt>Kotak centang</dt><dd>Pilih sampai 4 model, lalu buka berdampingan di portal untuk membandingkan jawabannya.</dd>
+      </dl>
+    </section>
+
+    <section id="jalur">
+      <h2>Nama model dan jalur</h2>
+      <p>Satu model sering bisa dipakai lewat beberapa provider. Setiap provider disebut <b>jalur</b>. Katalog menampilkan satu kartu per model; jalurnya dipilih di sandbox. Untuk API, model ditulis sebagai <code>prefix/nama-model</code>, misalnya <code>cx/gpt-6.2-astra</code>.</p>
+      <div class="table-wrap"><table id="prefixes">
+        <thead><tr><th>Prefix</th><th>Provider</th><th>Model chat</th><th>Lolos cek</th><th>Data sensitif</th></tr></thead>
+        <tbody><tr><td colspan="5">Memuat…</td></tr></tbody>
+      </table></div>
+      <p>Akhiran pada nama model:</p>
+      <dl class="defs">
+        <dt>tanpa prefix</dt><dd>Combo 9Router. Router memilih atau berganti provider sendiri, jadi tidak pernah dihitung aman untuk data sensitif.</dd>
+        <dt>-minimal, -low, -medium, -high, -xhigh, -max</dt><dd>Seberapa lama model berpikir sebelum menjawab. Makin tinggi biasanya makin pintar, tapi lebih lambat dan lebih boros kuota.</dd>
+        <dt>[1m]</dt><dd>Varian dengan konteks sekitar 1 juta token.</dd>
+        <dt>-free atau :free</dt><dd>Jalur gratis dari provider itu. Biasanya lebih dibatasi dan kebijakan datanya lebih longgar.</dd>
+      </dl>
+    </section>
+
+    <section id="mode">
+      <h2>Mode Publik dan Sensitif</h2>
+      <p><b>Publik</b> menampilkan semua jalur. <b>Sensitif (NDA)</b> hanya menampilkan jalur dari provider yang kamu izinkan: <span id="allowlist">…</span>. Server juga menolak jalur lain di mode ini.</p>
+      <p>Di kedua mode, prompt yang terlihat berisi API key, private key, password, NIK, atau nomor kartu ditahan kalau jalurnya bukan jalur yang diizinkan. Di sandbox kamu bisa memilih "Kirim tetap". Di portal chat, aturan yang sama dipasang sebagai filter global.</p>
+      <p class="notice">Mode sensitif tidak membuat data berhenti keluar. Prompt tetap dikirim ke provider yang diizinkan, dan aturannya ikut akun di provider itu. Untuk Claude, matikan "Help improve Claude" di Settings, Privacy. Untuk ChatGPT (dipakai Codex), matikan "Improve the model for everyone" di Settings, Data controls.</p>
+    </section>
+
+    <section id="api">
+      <h2>Memakai API</h2>
+      <p>9Router memakai format OpenAI, jadi library OpenAI apa pun bisa dipakai. Alamatnya hanya bisa dibuka dari tailnet:</p>
+      <pre><code id="base-url">http://agent-vps:20128/v1</code></pre>
+      <p>Daftar model ada di <code>GET /v1/models</code>. ID model untuk API terlihat di sandbox, baris "ID API".</p>
+      <h3>curl</h3>
+      <pre><code id="ex-curl"></code></pre>
+      <h3>Python</h3>
+      <pre><code id="ex-python"></code></pre>
+      <h3>JavaScript</h3>
+      <pre><code id="ex-js"></code></pre>
+    </section>
+
+    <section id="keys">
+      <h2>API key</h2>
+      <p>Buat key terpisah untuk setiap aplikasi atau skrip, supaya satu key bisa dicabut tanpa mengganggu yang lain. Key lengkap hanya ditampilkan sekali saat dibuat.</p>
+      <form class="key-form" id="key-form">
+        <label class="field">Nama key <span class="hint">misalnya nama aplikasinya</span>
+          <input id="key-name" maxlength="40" required placeholder="laptop-script">
+        </label>
+        <button class="btn" type="submit" id="key-create">Buat API key</button>
+      </form>
+      <div id="key-new" hidden class="key-new">
+        <p><b>Key baru untuk <span id="key-new-name"></span>.</b> Simpan sekarang; setelah halaman ditutup key ini tidak bisa dilihat lagi.</p>
+        <div class="copy-row"><input id="key-value" readonly aria-label="API key baru"><button class="btn quiet" type="button" id="key-copy">Salin</button></div>
+      </div>
+      <div id="key-status"></div>
+      <div class="table-wrap"><table id="key-list" hidden>
+        <thead><tr><th>Nama</th><th>Key</th><th>Dibuat</th></tr></thead><tbody></tbody>
+      </table></div>
+      <p class="hint">Untuk mencabut key, buka dashboard 9Router.</p>
+    </section>
+
+    <section id="data">
+      <h2>Sumber data</h2>
+      <p id="aa-credit">Skor kecerdasan dari <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> Intelligence Index, diambil sekali sehari lewat API gratisnya.</p>
+      <p>Daftar model dan kemampuannya dari <code>/v1/models</code> milik 9Router. Hasil cek harian disimpan di VPS.</p>
+    </section>
+  </main>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const base = `http://${location.hostname}:20128/v1`;
+$("base-url").textContent = base;
+const example = "cx/gpt-6.2-sol";
+$("ex-curl").textContent = `curl ${base}/chat/completions \\
+  -H "Authorization: Bearer $NINEROUTER_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model": "${example}", "messages": [{"role": "user", "content": "Halo"}]}'`;
+$("ex-python").textContent = `import os
+
+from openai import OpenAI
+
+client = OpenAI(base_url="${base}", api_key=os.environ["NINEROUTER_KEY"])
+reply = client.chat.completions.create(
+    model="${example}",
+    messages=[{"role": "user", "content": "Halo"}],
+)
+print(reply.choices[0].message.content)`;
+$("ex-js").textContent = `const res = await fetch("${base}/chat/completions", {
+  method: "POST",
+  headers: { Authorization: \`Bearer \${process.env.NINEROUTER_KEY}\`, "Content-Type": "application/json" },
+  body: JSON.stringify({ model: "${example}", messages: [{ role: "user", content: "Halo" }] }),
+});
+console.log((await res.json()).choices[0].message.content);`;
+
+loadModels().then((data) => {
+  const chat = data.models.filter((m) => m.chat);
+  const rows = new Map();
+  for (const m of chat) {
+    const p = m.provider || "(combo)";
+    const row = rows.get(p) || { label: m.provider_label, total: 0, ok: 0, sensitive: m.sensitive };
+    row.total += 1;
+    row.ok += m.health?.ok ? 1 : 0;
+    rows.set(p, row);
+  }
+  $("prefixes").tBodies[0].innerHTML = [...rows].sort((a, b) => b[1].total - a[1].total).map(([p, r]) =>
+    `<tr><td><code>${esc(p === "combo" ? "(tanpa prefix)" : p + "/")}</code></td><td>${esc(r.label)}</td><td>${r.total}</td>
+     <td>${data.health_checked_at ? `${r.ok} dari ${r.total}` : "belum dicek"}</td><td>${r.sensitive ? "Diizinkan" : "Tidak"}</td></tr>`).join("");
+  $("allowlist").textContent = (data.sensitive_providers || []).map((p) => `${p}/`).join(", ") || "belum ada";
+  if (data.aa?.fetched_at) $("aa-credit").innerHTML = AA_CREDIT(data.aa);
+  const portal = portalBase(data.chat_url);
+  if (portal) Object.assign($("chat-link"), { href: portal, hidden: false });
+}).catch((err) => {
+  $("prefixes").tBodies[0].innerHTML = `<tr><td colspan="5">Daftar model gagal dimuat: ${esc(err.message)}</td></tr>`;
+});
+
+function keyStatus(html) { $("key-status").innerHTML = html; }
+
+async function loadKeys() {
+  const res = await fetch("/api/keys");
+  const data = await res.json().catch(() => ({}));
+  if (!data.enabled) {
+    $("key-create").disabled = true;
+    return keyStatus(`<p class="notice">Pembuatan key belum aktif. Isi <code>ROUTER_DASHBOARD_PASSWORD</code> (password dashboard 9Router)
+      di <code>~/.config/modelhub.env</code> di VPS, lalu restart modelhub.</p>`);
+  }
+  if (!res.ok) return keyStatus(`<div class="error-box">Daftar key gagal dimuat: ${esc(data.error || res.status)}</div>`);
+  keyStatus("");
+  const table = $("key-list");
+  table.hidden = !data.keys.length;
+  table.tBodies[0].innerHTML = data.keys.map((k) => `<tr><td>${esc(k.name)}</td><td><code>${esc(k.key)}</code></td>
+    <td>${k.created_at ? esc(new Date(k.created_at).toLocaleDateString("id-ID")) : ""}</td></tr>`).join("");
+}
+
+$("key-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("key-name").value.trim();
+  $("key-create").disabled = true;
+  try {
+    const res = await fetch("/api/keys", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    $("key-new").hidden = false;
+    $("key-new-name").textContent = data.name;
+    $("key-value").value = data.key;
+    $("key-value").select();
+    $("key-name").value = "";
+    loadKeys();
+  } catch (err) {
+    keyStatus(`<div class="error-box">Key gagal dibuat: ${esc(err.message)}</div>`);
+  } finally {
+    $("key-create").disabled = false;
+  }
+});
+
+$("key-copy").addEventListener("click", async () => {
+  const input = $("key-value");
+  try {
+    await navigator.clipboard.writeText(input.value);
+  } catch {
+    input.select();
+    document.execCommand("copy");  // plain-HTTP fallback: navigator.clipboard needs HTTPS
+  }
+  $("key-copy").textContent = "Tersalin";
+  setTimeout(() => { $("key-copy").textContent = "Salin"; }, 2000);
+});
+
+loadKeys().catch((err) => keyStatus(`<div class="error-box">${esc(err.message)}</div>`));
+</script>
+</body>
+</html>

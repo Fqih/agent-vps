@@ -14,7 +14,7 @@
     <a class="brand" href="/">Model Hub<span id="count"></span></a>
     <label class="search">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="q" type="search" placeholder="Cari model atau provider" aria-label="Cari model" autocomplete="off">
+      <input id="q" type="search" placeholder="Cari model" aria-label="Cari model" autocomplete="off">
     </label>
     <div class="modes" role="group" aria-label="Mode data">
       <button type="button" data-mode="public" aria-pressed="true">Publik</button>
@@ -25,7 +25,7 @@
       <option value="family">Per keluarga</option>
     </select>
     <div class="filters" id="filters" role="group" aria-label="Filter kemampuan"></div>
-    <a class="navlink" id="chat-link" hidden>Buka portal chat</a>
+    <nav class="navlinks"><a href="/docs">Docs &amp; API key</a><a id="chat-link" hidden>Portal chat</a></nav>
   </div>
 </header>
 
@@ -45,74 +45,84 @@
 const FAMILY_ORDER = ["Gemini", "Claude", "GPT / OpenAI", "DeepSeek", "Qwen", "GLM", "Kimi", "Grok", "MiniMax", "MiMo",
   "NVIDIA / Meta", "Combos / auto", "Other", "Audio / image / video"];
 const MAX_PICK = 4;
-const state = { models: [], q: "", caps: new Set(), healthyOnly: false, favorites: [], picked: [], chatUrl: "",
+const state = { models: [], byKey: new Map(), q: "", caps: new Set(), healthyOnly: false, favorites: [], picked: [], chatUrl: "",
   mode: getMode(), group: "tier", aa: null, sensitiveProviders: [] };
 const $ = (id) => document.getElementById(id);
 const board = $("board"), rail = $("rail");
 
 function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-"); }
 
-function card(m) {
+function card(g) {
   const caps = Object.keys(CAPS).map((k) => {
-    const on = m.caps.includes(k);
+    const on = g.caps.includes(k);
     return `<span class="${on ? "on" : ""}" title="${CAPS[k].label}${on ? "" : " (tidak)"}">${CAPS[k].icon}</span>`;
   }).join("");
-  const fav = state.favorites.includes(m.id), picked = state.picked.includes(m.id);
-  const name = `<div class="model" title="${esc(m.id)}">${esc(m.name)}</div>`;
-  const tools = m.chat ? `<span class="card-tools">
-      <button class="icon-btn pick" type="button" data-pick="${esc(m.id)}" aria-pressed="${picked}" title="Pilih untuk dibandingkan" aria-label="Pilih ${esc(m.name)} untuk dibandingkan">
+  const fav = g.routes.some((r) => state.favorites.includes(r.id)), picked = state.picked.includes(g.key);
+  const best = bestRoute(g);
+  const providers = [...new Set(g.routes.map((r) => r.provider_label))];
+  const via = providers.length === 1 ? providers[0] : `${providers.length} jalur`;
+  const dots = g.routes.slice(0, 4).map((r) => `<span class="dot" style="--prov:${provColor(r.provider)}"></span>`).join("");
+  const name = `<div class="model">${esc(g.name)}</div>`;
+  const tools = g.chat ? `<span class="card-tools">
+      <button class="icon-btn pick" type="button" data-pick="${esc(g.key)}" aria-pressed="${picked}" title="Pilih untuk dibandingkan" aria-label="Pilih ${esc(g.name)} untuk dibandingkan">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/>${picked ? '<path d="m8 12 3 3 5-6"/>' : ""}</svg></button>
-      <button class="icon-btn fav" type="button" data-fav="${esc(m.id)}" aria-pressed="${fav}" title="Favorit, ikut di-pin di portal" aria-label="Favoritkan ${esc(m.name)}">${STAR}</button>
+      <button class="icon-btn fav" type="button" data-fav="${esc(g.key)}" aria-pressed="${fav}" title="Favorit, ikut di-pin di portal" aria-label="Favoritkan ${esc(g.name)}">${STAR}</button>
     </span>` : `<span class="card-tools kind">bukan chat</span>`;
-  return `<article class="card${m.chat ? "" : " dim"}${picked ? " picked" : ""}" style="--prov:${provColor(m.provider)}">
-    <div class="card-top"><span class="dot"></span><span class="prov" title="${esc(m.provider_label)}">${esc(m.provider_label)}</span>${m.sensitive ? '<span class="chip-sensitive" title="Provider ini kamu izinkan untuk data sensitif">NDA</span>' : ""}${healthBadge(m.health)}${tools}</div>
-    ${m.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(m.id)}${state.mode === "sensitive" ? "&mode=sensitive" : ""}">${name}</a>` : name}
-    <div class="caps" aria-label="Kemampuan: ${esc(m.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}${scoreBadge(m.aa)}</div>
+  return `<article class="card${g.chat ? "" : " dim"}${picked ? " picked" : ""}" style="--prov:${provColor(best.provider)}">
+    <div class="card-top"><span class="dots">${dots}</span><span class="prov" title="Lewat ${esc(providers.join(", "))}">${esc(via)}</span>${g.sensitive ? '<span class="chip-sensitive" title="Ada jalur yang kamu izinkan untuk data sensitif">NDA</span>' : ""}${healthBadge(g.health)}${tools}</div>
+    ${g.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(best.id)}${state.mode === "sensitive" ? "&mode=sensitive" : ""}">${name}</a>` : name}
+    <div class="caps" aria-label="Kemampuan: ${esc(g.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}${scoreBadge(g.aa)}</div>
     <div class="ruler">
-      <div class="ruler-track"><div class="ruler-fill" style="width:${ctxPercent(m.context)}%"></div></div>
-      <div class="ruler-row"><span>Konteks ${fmtTokens(m.context)}</span><span>Output ${fmtTokens(m.max_output)}</span></div>
+      <div class="ruler-track"><div class="ruler-fill" style="width:${ctxPercent(g.context)}%"></div></div>
+      <div class="ruler-row"><span>Konteks ${fmtTokens(g.context)}</span><span>Output ${fmtTokens(g.max_output)}</span></div>
     </div>
   </article>`;
 }
 
-function section(title, ms, note) {
+function section(title, gs, note) {
   return `<section class="family" id="${slug(title)}"><h2>${esc(title)}</h2><p>${note}</p>
-    <div class="grid">${ms.map(card).join("")}</div></section>`;
+    <div class="grid">${gs.map(card).join("")}</div></section>`;
 }
 
 function render() {
   const q = state.q.trim().toLowerCase();
-  const shown = state.models.filter((m) =>
-    (!q || `${m.id} ${m.provider_label}`.toLowerCase().includes(q)) && [...state.caps].every((c) => m.caps.includes(c))
-    && (!state.healthyOnly || m.health?.ok) && (state.mode !== "sensitive" || m.sensitive));
-  const byName = (a, b) => a.provider_label.localeCompare(b.provider_label) || a.name.localeCompare(b.name);
+  const routes = state.models.filter((m) => state.mode !== "sensitive" || m.sensitive);
+  const all = groupModels(routes);
+  state.byKey = new Map(all.map((g) => [g.key, g]));
+  const shown = all.filter((g) =>
+    (!q || `${g.name} ${g.key} ${g.routes.map((r) => r.provider_label).join(" ")}`.toLowerCase().includes(q))
+    && [...state.caps].every((c) => g.caps.includes(c)) && (!state.healthyOnly || g.health?.ok));
+  const byName = (a, b) => a.name.localeCompare(b.name);
   const byScore = (a, b) => (b.aa?.score ?? -1) - (a.aa?.score ?? -1) || byName(a, b);
-  const favs = shown.filter((m) => state.favorites.includes(m.id)).sort(byScore);
+  const favs = shown.filter((g) => g.routes.some((r) => state.favorites.includes(r.id))).sort(byScore);
   const groups = state.group === "tier"
-    ? TIER_ORDER.map((t) => [TIER_LABEL[t], shown.filter((m) => (m.aa?.tier || "?") === t).sort(byScore)])
-    : FAMILY_ORDER.map((f) => [f, shown.filter((m) => m.family === f).sort(byName)]);
-  const all = [...(favs.length ? [["Favorit", favs]] : []), ...groups.filter(([, ms]) => ms.length)];
-  const notice = state.mode === "sensitive" ? `<p class="notice">Mode sensitif: hanya model dari provider yang kamu izinkan
+    ? TIER_ORDER.map((t) => [TIER_LABEL[t], shown.filter((g) => (g.aa?.tier || "?") === t).sort(byScore)])
+    : FAMILY_ORDER.map((f) => [f, shown.filter((g) => g.family === f).sort(byName)]);
+  const sections = [...(favs.length ? [["Favorit", favs]] : []), ...groups.filter(([, gs]) => gs.length)];
+  const notice = state.mode === "sensitive" ? `<p class="notice">Mode sensitif: hanya jalur yang kamu izinkan
     (${esc(state.sensitiveProviders.join(", ") || "belum ada")}). Data tetap dikirim ke provider itu, jadi pastikan
-    pengaturan training di akunnya sudah dimatikan.</p>` : "";
-  rail.innerHTML = all.map(([f, ms]) => `<a href="#${slug(f)}"><b>${esc(f)}</b><span>${ms.length}</span></a>`).join("");
-  board.innerHTML = notice + (all.length ? all.map(([f, ms]) => section(f, ms, f === "Favorit"
+    pengaturan training di akunnya sudah dimatikan. <a href="/docs#mode">Baca selengkapnya</a></p>` : "";
+  $("count").textContent = `${all.length} model`;
+  rail.innerHTML = sections.map(([f, gs]) => `<a href="#${slug(f)}"><b>${esc(f)}</b><span>${gs.length}</span></a>`).join("");
+  board.innerHTML = notice + (sections.length ? sections.map(([f, gs]) => section(f, gs, f === "Favorit"
     ? "Model favorit juga jadi model yang di-pin di portal chat."
-    : `${ms.length} model dari ${new Set(ms.map((m) => m.provider_label)).size} provider`)).join("")
+    : `${gs.length} model`)).join("")
     : `<p class="empty">Tidak ada model yang cocok. Hapus kata kunci atau matikan filter.</p>`)
     + (state.aa?.fetched_at ? `<p class="credit">${AA_CREDIT(state.aa)}</p>` : "");
   renderTray();
 }
 
 function renderTray() {
+  state.picked = state.picked.filter((k) => state.byKey.has(k));
   const tray = $("tray");
   tray.hidden = !state.picked.length;
   if (!state.picked.length) return;
-  $("tray-list").innerHTML = state.picked.map((id) => `<span>${esc(id)}</span>`).join("");
+  const picked = state.picked.map((k) => state.byKey.get(k));
+  $("tray-list").innerHTML = picked.map((g) => `<span>${esc(g.name)}</span>`).join("");
   const base = portalBase(state.chatUrl);
   $("compare").hidden = !base;
-  if (base) $("compare").href = `${base}/?models=${state.picked.map(encodeURIComponent).join(",")}`;
-  $("compare").textContent = state.picked.length > 1 ? `Bandingkan ${state.picked.length} model di portal` : "Buka di portal";
+  if (base) $("compare").href = `${base}/?models=${picked.map((g) => encodeURIComponent(bestRoute(g).id)).join(",")}`;
+  $("compare").textContent = picked.length > 1 ? `Bandingkan ${picked.length} model di portal` : "Buka di portal";
 }
 
 async function saveFavorites(ids) {
@@ -133,12 +143,13 @@ async function saveFavorites(ids) {
 board.addEventListener("click", (e) => {
   const fav = e.target.closest("[data-fav]"), pick = e.target.closest("[data-pick]");
   if (fav) {
-    const id = fav.dataset.fav;
-    saveFavorites(state.favorites.includes(id) ? state.favorites.filter((x) => x !== id) : [...state.favorites, id]);
+    const g = state.byKey.get(fav.dataset.fav), ids = g.routes.map((r) => r.id);
+    saveFavorites(ids.some((id) => state.favorites.includes(id))
+      ? state.favorites.filter((x) => !ids.includes(x)) : [...state.favorites, bestRoute(g).id]);
   } else if (pick) {
-    const id = pick.dataset.pick;
-    if (state.picked.includes(id)) state.picked = state.picked.filter((x) => x !== id);
-    else if (state.picked.length < MAX_PICK) state.picked = [...state.picked, id];
+    const key = pick.dataset.pick;
+    if (state.picked.includes(key)) state.picked = state.picked.filter((x) => x !== key);
+    else if (state.picked.length < MAX_PICK) state.picked = [...state.picked, key];
     else return alertTray();
     render();
   }
@@ -177,10 +188,6 @@ loadModels().then((data) => {
   Object.assign(state, { models: data.models, favorites: data.favorites || [], chatUrl: data.chat_url || "",
     aa: data.aa, sensitiveProviders: data.sensitive_providers || [] });
   if (!data.aa?.fetched_at) { state.group = "family"; $("group").value = "family"; }
-  const ok = data.models.filter((m) => m.health?.ok).length;
-  $("count").textContent = data.health_checked_at
-    ? `${data.models.length} model, ${ok} lolos cek ${new Date(data.health_checked_at * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}`
-    : `${data.models.length} model`;
   const base = portalBase(state.chatUrl);
   if (base) Object.assign($("chat-link"), { href: base, hidden: false });
   if (!data.health_checked_at) document.querySelector("[data-healthy]").hidden = true;

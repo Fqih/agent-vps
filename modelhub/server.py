@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from digest import load_env, model_config
-from modelhub import owui, rank, store
+from modelhub import keys, owui, rank, store
 from modelhub.guard import find_secrets
 
 log = logging.getLogger("modelhub")
@@ -28,7 +28,7 @@ CHAT_URL = os.environ.get("MODELHUB_CHAT_URL", "")
 HERE = Path(__file__).parent
 PAGES = {  # fixed whitelist; nothing else on disk is served
     "/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
-    "/try": ("try.html", "text/html; charset=utf-8"), "/hub.css": ("hub.css", "text/css; charset=utf-8"),
+    "/try": ("try.html", "text/html; charset=utf-8"), "/docs": ("docs.html", "text/html; charset=utf-8"), "/hub.css": ("hub.css", "text/css; charset=utf-8"),
     "/hub.js": ("hub.js", "text/javascript; charset=utf-8"),
 }
 CACHE_SECONDS = 300
@@ -37,6 +37,8 @@ MAX_PROMPT_CHARS = 40_000
 MAX_TOKENS = 8192
 MAX_FAVORITES = 50
 # providers the owner allows to receive NDA/sensitive data (checked their data policy); combos never count
+# Host names the hub answers state-changing requests on (DNS-rebinding guard); empty = no check
+HOSTS = {h for h in os.environ.get("MODELHUB_HOSTS", "").split(",") if h}
 SENSITIVE = tuple(p for p in os.environ.get("MODELHUB_SENSITIVE", "cc,cx").split(",") if p)
 TIMEOUT = 300
 
@@ -163,6 +165,32 @@ class Handler(BaseHTTPRequestHandler):
                 "health_checked_at": health.get("checked_at"), "favorites": store.load("favorites.json", []),
                 "aa": aa, "sensitive_providers": list(SENSITIVE)}
 
+    def host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return not HOSTS or host in HOSTS or host in ("127.0.0.1", "localhost")
+
+    def keys_get(self) -> None:
+        password = os.environ.get("ROUTER_DASHBOARD_PASSWORD", "")
+        if not password:
+            return self.send_json(200, {"enabled": False, "keys": []})
+        try:
+            return self.send_json(200, {"enabled": True, "keys": keys.list_keys(password)})
+        except (keys.LoginFailed, OSError, ValueError) as err:
+            return self.send_json(502, {"enabled": True, "error": str(err)})
+
+    def keys_post(self, body) -> None:
+        password = os.environ.get("ROUTER_DASHBOARD_PASSWORD", "")
+        if not password:
+            return self.send_json(409, {"error": "ROUTER_DASHBOARD_PASSWORD belum diisi di modelhub.env"})
+        try:
+            created = keys.create_key(password, body.get("name") if isinstance(body, dict) else None)
+        except ValueError as err:
+            return self.send_json(400, {"error": str(err)})
+        except (keys.LoginFailed, OSError) as err:
+            return self.send_json(502, {"error": str(err)})
+        log.info("created 9Router key %r", created.get("name"))
+        return self.send_json(201, created)
+
     def read_json(self) -> dict:
         # JSON-only POSTs: a cross-site form cannot send this content type without a CORS preflight
         if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
@@ -177,6 +205,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in PAGES:
             name, kind = PAGES[path]
             return self.send(200, (HERE / name).read_bytes(), kind)
+        if path == "/api/keys":
+            return self.keys_get() if self.host_ok() else self.send_json(403, {"error": "host tidak diizinkan"})
         if path == "/api/models":
             try:
                 return self.send_json(200, self.models_payload())
@@ -186,8 +216,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path not in ("/api/chat", "/api/favorites"):
+        if self.path not in ("/api/chat", "/api/favorites", "/api/keys"):
             return self.send_json(404, {"error": "not found"})
+        if not self.host_ok():
+            return self.send_json(403, {"error": "host tidak diizinkan"})
         try:
             body = self.read_json()
         except PermissionError as err:
@@ -198,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "body bukan JSON"})
         if self.path == "/api/favorites":
             return self.save_favorites(body)
+        if self.path == "/api/keys":
+            return self.keys_post(body)
         try:
             request = validate(body, catalog(self.server.cfg))
         except SecretsFound as err:

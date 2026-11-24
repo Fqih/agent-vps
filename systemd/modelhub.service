@@ -9,7 +9,10 @@ WorkingDirectory=/home/agent/hermes_automation
 Environment=MODELHUB_CHAT_URL=http://agent-vps:3010
 # providers allowed to receive NDA/sensitive data; the owner checked their data policy
 Environment=MODELHUB_SENSITIVE=cc,cx
-# modelhub.env (600): OWUI_API_KEY (portal sync, guard) and AA_API_KEY (Artificial Analysis)
+# host names allowed for POSTs and /api/keys (DNS-rebinding guard)
+Environment=MODELHUB_HOSTS=agent-vps,agent-vps.taild855a0.ts.net,100.77.2.103
+# modelhub.env (600): OWUI_API_KEY (portal sync, guard), AA_API_KEY (Artificial Analysis),
+# ROUTER_DASHBOARD_PASSWORD (create 9Router API keys from /docs)
 EnvironmentFile=-/home/agent/.config/modelhub.env
 ExecStart=/usr/bin/python3 -m modelhub.server
 Restart=always

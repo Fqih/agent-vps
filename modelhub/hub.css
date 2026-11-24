@@ -34,6 +34,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .search input { width: 100%; padding: 9px 12px 9px 36px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); }
 .navlink { margin-left: auto; font-weight: 600; text-decoration: none; }
+.navlinks { margin-left: auto; display: flex; gap: 18px; }
+.navlinks a { font-weight: 600; text-decoration: none; }
+.dots { display: inline-flex; }
+.dots .dot + .dot { margin-left: -3px; box-shadow: 0 0 0 1.5px var(--panel); }
 
 /* filters */
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -96,10 +100,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tray-list span { background: var(--accent-soft); padding: 2px 8px; border-radius: 6px; }
 .card.dim { opacity: .6; }
 .card-top { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; min-width: 0; }
+.card > * { min-width: 0; }
 .card-top .prov { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.card-top > :not(.prov) { flex: none; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--prov, var(--faint)); }
 .card-top .kind { margin-left: auto; font-size: 12px; }
-.model { font: 500 14.5px/1.3 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model { font: 600 16px/1.3 var(--sans); letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .caps { display: flex; gap: 10px; color: var(--faint); }
 .caps svg { width: 16px; height: 16px; }
 .caps .on { color: var(--ink); }
@@ -117,7 +123,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   min-height: calc(100vh - 66px); }
 .settings { align-self: start; position: sticky; top: 84px; display: grid; gap: 16px; background: var(--panel);
   border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
-.settings h1 { font: 600 17px/1.3 var(--mono); margin: 0; word-break: break-all; }
+.settings h1 { font: 700 20px/1.25 var(--sans); letter-spacing: -0.01em; margin: 0; overflow-wrap: anywhere; }
 .settings .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; margin: 0; }
 .settings dt { color: var(--muted); }
 .settings dd { margin: 0; font-variant-numeric: tabular-nums; }
@@ -151,6 +157,28 @@ label.field { display: grid; align-content: start; gap: 6px; font-size: 13px; fo
   .try { grid-template-columns: 1fr; padding: 16px; }
   .settings { position: static; }
   .bar-inner { padding: 12px 16px; }
-  .navlink { margin-left: 0; }
+  .navlink, .navlinks { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* docs page */
+.doc { max-width: 78ch; line-height: 1.65; }
+.doc section { scroll-margin-top: 84px; margin-bottom: 44px; }
+.doc h1 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 12px; }
+.doc h2 { font-size: 22px; letter-spacing: -0.02em; margin: 0 0 10px; }
+.doc h3 { font-size: 15px; margin: 18px 0 6px; }
+.doc code { font: 13px var(--mono); background: var(--sunk); padding: 1px 5px; border-radius: 5px; }
+.doc pre { background: var(--sunk); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
+.doc pre code { background: none; padding: 0; white-space: pre; }
+.defs dt { font-weight: 600; margin-top: 12px; }
+.defs dd { margin: 2px 0 0; color: var(--muted); }
+.table-wrap { overflow-x: auto; }
+.doc table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 8px 0 16px; }
+.doc th, .doc td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.doc th { color: var(--muted); font-weight: 500; }
+.key-form { display: grid; grid-template-columns: minmax(0, 320px) auto; gap: 10px; align-items: end; margin: 12px 0; }
+.key-new { border: 1px solid var(--good); background: var(--good-soft); border-radius: 10px; padding: 4px 14px 14px; margin-bottom: 14px; }
+.copy-row { display: flex; gap: 8px; }
+.copy-row input { flex: 1; min-width: 0; font: 13px var(--mono); padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+.hint { color: var(--muted); font-size: 13px; }
+@media (max-width: 860px) { .key-form { grid-template-columns: 1fr; } }

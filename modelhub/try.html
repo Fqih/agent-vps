@@ -12,7 +12,7 @@
 <header class="bar">
   <div class="bar-inner">
     <a class="brand" href="/">Model Hub<span>Sandbox</span></a>
-    <a class="navlink" href="/">Kembali ke katalog</a>
+    <nav class="navlinks"><a href="/">Katalog</a><a href="/docs">Docs &amp; API key</a></nav>
   </div>
 </header>
 
@@ -24,6 +24,9 @@
     </div>
     <label class="field">Model
       <select id="model"></select>
+    </label>
+    <label class="field">Jalur <span class="hint">provider yang dipakai untuk model ini</span>
+      <select id="route"></select>
     </label>
     <h1 id="title">Memuat…</h1>
     <dl class="facts" id="facts"></dl>
@@ -61,15 +64,15 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-let all = [], models = [], model = null, turns = [], controller = null, chatUrl = "";
+let all = [], models = [], groups = [], model = null, turns = [], controller = null, chatUrl = "";
 let mode = params.get("mode") === "sensitive" ? "sensitive" : getMode();
 
 function showModel(m) {
   model = m;
-  document.title = `${m.name} · Sandbox`;
-  $("title").textContent = m.id;
+  document.title = `${groupOf(m).name} · Sandbox`;
+  $("title").textContent = groupOf(m).name;
   const caps = m.caps.map((k) => CAPS[k]?.label || (k === "videoInput" ? "Video" : k)).join(", ") || "tidak ada data";
-  $("facts").innerHTML = [["Provider", m.provider_label], ["Keluarga", m.family], ["Konteks", fmtTokens(m.context)],
+  $("facts").innerHTML = [["Jalur", m.provider_label], ["ID API", m.id], ["Keluarga", m.family], ["Konteks", fmtTokens(m.context)],
     ["Max output", fmtTokens(m.max_output)], ["Kemampuan", caps],
     ...(m.thinking_levels.length ? [["Thinking", m.thinking_levels.join(", ")]] : []),
     ["Data sensitif", m.sensitive ? "Boleh (provider di daftar aman)" : "Tidak, prompt berisi data rahasia akan ditahan"]]
@@ -103,12 +106,13 @@ function busy(on) {
   $("send").disabled = on;
   $("stop").hidden = !on;
   $("model").disabled = on;
+  $("route").disabled = on;
 }
 
 function secretsBox(el, text, err) {
   el.querySelector(".text").innerHTML = `<div class="error-box">Ditahan: ${esc(err.message)}.
     Hapus datanya, ganti ke mode Sensitif, atau kirim tetap kalau kamu yakin.
-    <div style="margin-top:8px"><button class="btn quiet" type="button">Kirim tetap ke ${esc(model.id)}</button></div></div>`;
+    <div style="margin-top:8px"><button class="btn quiet" type="button">Kirim tetap lewat ${esc(model.provider_label)}</button></div></div>`;
   el.querySelector("button").addEventListener("click", () => {
     el.previousElementSibling?.remove();
     el.remove();
@@ -200,11 +204,15 @@ $("clear").addEventListener("click", () => {
   $("log").querySelectorAll(".msg").forEach((n) => n.remove());
   $("intro").hidden = false;
 });
-$("model").addEventListener("change", (e) => {
-  $("clear").click();
-  showModel(models.find((m) => m.id === e.target.value));
-  syncUrl();
-});
+$("model").addEventListener("change", (e) => fillModels(bestRoute(groups.find((g) => g.key === e.target.value)).id));
+$("route").addEventListener("change", (e) => fillModels(e.target.value));
+
+function groupOf(m) { return groups.find((g) => g.key === routeKey(m.id)); }
+
+function routeLabel(r) {
+  const notes = [r.health ? (r.health.ok ? "jalan" : "gagal cek") : "", r.sensitive ? "NDA" : ""].filter(Boolean);
+  return `${r.provider_label}${notes.length ? ` (${notes.join(", ")})` : ""}`;
+}
 
 function syncUrl() {
   history.replaceState(null, "", `/try?model=${encodeURIComponent(model.id)}${mode === "sensitive" ? "&mode=sensitive" : ""}`);
@@ -212,8 +220,11 @@ function syncUrl() {
 
 function fillModels(wantedId) {
   models = all.filter((m) => mode !== "sensitive" || m.sensitive);
-  $("model").innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.id)}</option>`).join("");
-  const wanted = models.find((m) => m.id === wantedId) || models[0];
+  groups = groupModels(models).sort((a, b) => (b.aa?.score ?? -1) - (a.aa?.score ?? -1) || a.name.localeCompare(b.name));
+  $("model").innerHTML = groups.map((g) => `<option value="${esc(g.key)}">${esc(g.name)}${g.aa ? ` (${g.aa.tier} ${g.aa.score.toFixed(0)})` : ""}</option>`).join("");
+  const wanted = models.find((m) => m.id === wantedId)
+    || (groups.find((g) => g.key === routeKey(wantedId || "")) && bestRoute(groups.find((g) => g.key === routeKey(wantedId))))
+    || (groups[0] && bestRoute(groups[0]));
   if (!wanted) {
     $("title").textContent = "Belum ada model untuk mode sensitif";
     $("facts").innerHTML = "";
@@ -222,7 +233,10 @@ function fillModels(wantedId) {
   }
   $("send").disabled = false;
   if (model && model.id !== wanted.id) $("clear").click();
-  $("model").value = wanted.id;
+  const group = groupOf(wanted);
+  $("model").value = group.key;
+  $("route").innerHTML = group.routes.map((r) => `<option value="${esc(r.id)}">${esc(routeLabel(r))}</option>`).join("");
+  $("route").value = wanted.id;
   showModel(wanted);
   syncUrl();
 }

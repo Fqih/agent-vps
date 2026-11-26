@@ -61,10 +61,46 @@
 .status-line { font-size: 13px; color: var(--muted); min-height: 20px; }
 .status-line.error { color: var(--danger); }
 .note { font-size: 12.5px; color: var(--muted); margin: 0; }
+/* modes: Native (raster AI) and Code Studio (model writes SVG / Canvas code) */
+body[data-studio=native] .code-only, body[data-studio=code] .native-only,
+body:not([data-output=video]) .video-only, body[data-studio=code][data-output=video] .image-only,
+body[data-view=code] .preview-only, body:not([data-view=code]) #code-view { display: none !important; }
+.mode-switch { display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin-bottom: 14px; }
+.mode-switch button { padding: 9px 12px; font-size: 13.5px; }
+.pills { display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--sunk); width: fit-content; }
+.pills button { border: 0; border-radius: 8px; padding: 6px 14px; background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
+.pills button[aria-checked=true] { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.tabs button { border: 0; background: var(--panel); color: var(--muted); padding: 6px 12px; font-size: 13px; cursor: pointer; }
+.tabs button[aria-selected=true] { background: var(--ink); color: var(--bg); font-weight: 600; }
+.viewport { position: relative; }
+.viewport .busy { border-radius: 16px; gap: 12px; align-content: center; }
+.player { display: grid; gap: 10px; }
+.screen { position: relative; max-height: clamp(380px, calc(100vh - 290px), 840px); aspect-ratio: 16 / 9; margin: 0 auto; width: 100%;
+  border-radius: 16px; overflow: hidden; background: #000; border: 1px solid var(--line); }
+.screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.screen .placeholder { color: #9aa4ae; } .screen .placeholder b { color: #fff; }
+.transport { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.transport input[type=range] { flex: 1 1 160px; accent-color: var(--accent); }
+.transport .clock { font: 12.5px var(--mono); color: var(--muted); min-width: 92px; text-align: right; }
+.code-view { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--panel); display: grid; grid-template-rows: auto 1fr; }
+.code-bar { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.code-bar .lang { font-weight: 600; font-size: 13px; } .code-bar .meta { color: var(--muted); font-size: 12.5px; margin-right: auto; }
+.code-edit { position: relative; height: clamp(380px, calc(100vh - 290px), 840px); }
+.code-edit pre, .code-edit textarea { position: absolute; inset: 0; margin: 0; padding: 14px 16px; overflow: auto; white-space: pre;
+  font: 12.5px/1.55 var(--mono); tab-size: 2; border: 0; }
+.code-edit pre { pointer-events: none; color: var(--ink); }
+.code-edit textarea { background: transparent; color: transparent; caret-color: var(--ink); resize: none; outline: none; }
+.code-edit textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.t-c { color: var(--muted); font-style: italic; } .t-s { color: #1a7f37; } .t-n { color: #b35900; } .t-k { color: var(--accent); font-weight: 600; }
+:root[data-theme=dark] .t-s { color: #7ee2a8; } :root[data-theme=dark] .t-n { color: #ffb86b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .t-s { color: #7ee2a8; } :root:not([data-theme=light]) .t-n { color: #ffb86b; } }
+.history button[data-badge]::after { content: attr(data-badge); position: absolute; left: 5px; bottom: 5px; padding: 1px 6px; border-radius: 6px;
+  font: 600 10.5px var(--mono); background: rgb(0 0 0 / .65); color: #fff; }
 @media (max-width: 1100px) { .studio { grid-template-columns: 1fr; } .side { position: static; } }
 </style>
 </head>
-<body>
+<body data-studio="native" data-output="image" data-view="preview">
 <header class="bar">
   <div class="bar-inner">
     <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26">Arka Studio</a>
@@ -74,7 +110,11 @@
 
 <div class="studio">
   <aside class="side">
-    <form class="panel" id="gen">
+    <div class="modes mode-switch" role="group" aria-label="Mode studio">
+      <button type="button" data-studio-mode="native" aria-pressed="true" title="Model gambar AI menggambar langsung">Native</button>
+      <button type="button" data-studio-mode="code" aria-pressed="false" title="Model teks menulis kode SVG / Canvas">Code Studio</button>
+    </div>
+    <form class="panel native-only" id="gen">
       <h2>Buat gambar</h2>
       <label class="field">Prompt
         <textarea id="prompt" rows="4" maxlength="4000" placeholder="Matahari terbit di atas laut tenang, ilustrasi flat" required></textarea>
@@ -89,6 +129,26 @@
       <label class="tool" style="justify-content:center">Buka gambar sendiri
         <input type="file" id="open" accept="image/png,image/jpeg,image/webp" hidden></label>
     </form>
+    <form class="panel code-only" id="code-gen">
+      <h2>Buat dengan kode</h2>
+      <div class="pills" role="radiogroup" aria-label="Jenis hasil">
+        <button type="button" role="radio" data-output-pick="image" aria-checked="true">Gambar</button>
+        <button type="button" role="radio" data-output-pick="video" aria-checked="false">Video</button>
+      </div>
+      <label class="field">Prompt
+        <textarea id="code-prompt" rows="4" maxlength="4000" placeholder="Poster festival kopi bergaya geometris, warna hangat" required></textarea>
+      </label>
+      <label class="field">Model <select id="code-model"></select></label>
+      <div class="row2">
+        <label class="field">Format <select id="code-preset"></select></label>
+        <label class="field video-only">Durasi <select id="code-duration">
+          <option value="5">5 dtk</option><option value="10" selected>10 dtk</option><option value="15">15 dtk</option><option value="30">30 dtk</option>
+        </select></label>
+      </div>
+      <p class="note" id="preset-note"></p>
+      <button class="btn" type="submit" id="code-submit">Buat gambar</button>
+      <p class="note">Model menulis SVG atau JavaScript Canvas. Kodenya dijalankan di browser dalam sandbox tanpa akses jaringan, jadi server tidak ikut merender.</p>
+    </form>
     <form class="panel" id="revise">
       <h2>Minta AI revisi</h2>
       <label class="field">Instruksi
@@ -101,22 +161,28 @@
 
   <main class="stage">
     <div class="toolbar" role="toolbar" aria-label="Alat edit">
-      <button class="tool" type="button" data-tool="pan" aria-pressed="true" title="Geser kanvas (atau tahan Spasi)">Geser</button>
-      <button class="tool" type="button" data-tool="lasso" aria-pressed="false" title="Lingkari objek yang mau diedit">Lasso</button>
-      <button class="tool" type="button" data-tool="rect" aria-pressed="false" title="Pilih area kotak">Kotak</button>
-      <button class="tool" type="button" data-tool="brush" aria-pressed="false">Kuas</button>
-      <button class="tool" type="button" data-tool="text" aria-pressed="false">Teks</button>
-      <span class="sep"></span>
-      <button class="tool" type="button" data-act="rotate" title="Putar 90°">Putar</button>
-      <button class="tool" type="button" data-act="flipx" title="Balik horizontal">Balik ↔</button>
-      <button class="tool" type="button" data-act="flipy" title="Balik vertikal">Balik ↕</button>
-      <span class="sep"></span>
-      <button class="tool" type="button" data-act="undo" id="undo" disabled title="Ctrl+Z">Urungkan</button>
-      <button class="tool" type="button" data-act="redo" id="redo" disabled title="Ctrl+Shift+Z">Ulangi</button>
-      <span class="sep"></span>
-      <button class="tool" type="button" data-act="download" id="download" disabled>Unduh PNG</button>
+      <div class="tabs code-only" role="tablist" aria-label="Tampilan">
+        <button type="button" role="tab" data-tab="preview" aria-selected="true">Preview</button>
+        <button type="button" role="tab" data-tab="code" aria-selected="false">Kode &lt;/&gt;</button>
+      </div>
+      <span class="sep code-only"></span>
+      <button class="tool image-only" type="button" data-tool="pan" aria-pressed="true" title="Geser kanvas (atau tahan Spasi)">Geser</button>
+      <button class="tool image-only" type="button" data-tool="lasso" aria-pressed="false" title="Lingkari objek yang mau diedit">Lasso</button>
+      <button class="tool image-only" type="button" data-tool="rect" aria-pressed="false" title="Pilih area kotak">Kotak</button>
+      <button class="tool image-only" type="button" data-tool="brush" aria-pressed="false">Kuas</button>
+      <button class="tool image-only" type="button" data-tool="text" aria-pressed="false">Teks</button>
+      <span class="sep image-only"></span>
+      <button class="tool image-only" type="button" data-act="rotate" title="Putar 90°">Putar</button>
+      <button class="tool image-only" type="button" data-act="flipx" title="Balik horizontal">Balik ↔</button>
+      <button class="tool image-only" type="button" data-act="flipy" title="Balik vertikal">Balik ↕</button>
+      <span class="sep image-only"></span>
+      <button class="tool image-only" type="button" data-act="undo" id="undo" disabled title="Ctrl+Z">Urungkan</button>
+      <button class="tool image-only" type="button" data-act="redo" id="redo" disabled title="Ctrl+Shift+Z">Ulangi</button>
+      <span class="sep image-only"></span>
+      <button class="tool image-only" type="button" data-act="download" id="download" disabled>Unduh PNG</button>
     </div>
-    <div class="canvas-wrap" id="wrap" data-tool="pan">
+    <div class="viewport">
+    <div class="canvas-wrap image-only preview-only" id="wrap" data-tool="pan">
       <div class="stage" id="stage" hidden>
         <canvas id="view"></canvas>
         <canvas id="fx" hidden></canvas>
@@ -128,7 +194,30 @@
         <button type="button" data-zoom="fit" id="zoom-level" title="Pas ke layar">100%</button>
         <button type="button" data-zoom="in" aria-label="Perbesar">+</button>
       </div>
-      <div class="busy" id="busy" hidden><span id="busy-text">Membuat gambar</span></div>
+    </div>
+    <div class="player code-only video-only preview-only" id="player">
+      <div class="screen" id="screen">
+        <iframe id="runner" sandbox="allow-scripts" title="Pratinjau video"></iframe>
+        <div class="placeholder" id="player-empty"><div><b>Belum ada video</b>Tulis prompt, pilih format dan durasi, lalu buat video.</div></div>
+      </div>
+      <div class="transport">
+        <button class="tool" type="button" id="play">Putar</button>
+        <button class="tool" type="button" data-step="-1" title="Mundur satu frame" aria-label="Mundur satu frame">−1f</button>
+        <button class="tool" type="button" data-step="1" title="Maju satu frame" aria-label="Maju satu frame">+1f</button>
+        <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Posisi video">
+        <span class="clock" id="clock">0.0 / 0.0 dtk</span>
+        <button class="btn" type="button" id="export-video">Unduh MP4 / WebM</button>
+      </div>
+    </div>
+    <section class="code-view code-only" id="code-view" aria-label="Kode">
+      <div class="code-bar"><span class="lang" id="code-lang">JavaScript</span><span class="meta" id="code-meta">0 baris</span>
+        <button class="tool" type="button" id="code-copy">Salin</button>
+        <button class="btn" type="button" id="code-run">Jalankan ulang</button></div>
+      <div class="code-edit"><pre aria-hidden="true"><code id="code-hl"></code></pre>
+        <textarea id="code-src" spellcheck="false" aria-label="Kode sumber, bisa diedit"></textarea></div>
+    </section>
+    <div class="busy" id="busy" hidden><span id="busy-text">Membuat gambar</span>
+      <button class="btn quiet" type="button" id="busy-cancel" hidden>Batal</button></div>
     </div>
     <p class="status-line" id="status" role="status"></p>
     <section class="panel">
@@ -138,7 +227,7 @@
   </main>
 
   <aside class="side">
-    <section class="panel">
+    <section class="panel image-only">
       <h2>Penyesuaian</h2>
       <label class="slider">Kecerahan <input type="range" id="brightness" min="0" max="200" value="100"><output>100</output></label>
       <label class="slider">Kontras <input type="range" id="contrast" min="0" max="200" value="100"><output>100</output></label>
@@ -147,19 +236,19 @@
       <div class="row"><button class="btn" type="button" id="apply-adjust" disabled>Terapkan</button>
         <button class="btn quiet" type="button" id="reset-adjust">Reset</button></div>
     </section>
-    <section class="panel tool-opts" id="opts-brush" hidden>
+    <section class="panel tool-opts image-only" id="opts-brush" hidden>
       <h2>Kuas</h2>
       <div class="row"><input type="color" id="brush-color" value="#ff6a3d" aria-label="Warna kuas">
         <label class="slider" style="flex:1;grid-template-columns:44px 1fr 30px">Ukuran <input type="range" id="brush-size" min="1" max="80" value="12"><output>12</output></label></div>
     </section>
-    <section class="panel tool-opts" id="opts-text" hidden>
+    <section class="panel tool-opts image-only" id="opts-text" hidden>
       <h2>Teks</h2>
       <label class="field">Isi teks <input type="text" id="text-value" value="Arka" maxlength="200"></label>
       <div class="row"><input type="color" id="text-color" value="#ffffff" aria-label="Warna teks">
         <label class="slider" style="flex:1;grid-template-columns:44px 1fr 30px">Ukuran <input type="range" id="text-size" min="12" max="240" value="64"><output>64</output></label></div>
       <p class="note">Klik di kanvas untuk menaruh teks.</p>
     </section>
-    <section class="panel tool-opts" id="opts-select" hidden>
+    <section class="panel tool-opts image-only" id="opts-select" hidden>
       <h2>Pilih area</h2>
       <p class="note" id="select-hint">Lasso: seret melingkari objek. Kotak: seret dari sudut ke sudut.</p>
       <div id="select-actions" hidden>
@@ -170,6 +259,8 @@
     </section>
   </aside>
 </div>
+<script src="/hub.js"></script>
 <script src="/studio.js"></script>
+<script src="/studio-code.js"></script>
 </body>
 </html>

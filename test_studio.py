@@ -97,6 +97,11 @@ class Route(unittest.TestCase):
         with urllib.request.urlopen(self.url.replace("/api/studio/image", "/studio"), timeout=5) as resp:
             self.assertIn(b"Arka Studio", resp.read())
 
+    def test_serves_code_studio_script(self):
+        with urllib.request.urlopen(self.url.replace("/api/studio/image", "/studio-code.js"), timeout=5) as resp:
+            self.assertIn("javascript", resp.headers["Content-Type"])
+            self.assertIn(b"renderFrame", resp.read())
+
 
 if __name__ == "__main__":
     unittest.main()

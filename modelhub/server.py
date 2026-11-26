@@ -33,6 +33,7 @@ PAGES = {  # fixed whitelist; nothing else on disk is served
     "/logos.js": ("logos.js", "text/javascript; charset=utf-8"),
     "/try.js": ("try.js", "text/javascript; charset=utf-8"), "/try.css": ("try.css", "text/css; charset=utf-8"),
     "/studio": ("studio.html", "text/html; charset=utf-8"), "/studio.js": ("studio.js", "text/javascript; charset=utf-8"),
+    "/studio-code.js": ("studio-code.js", "text/javascript; charset=utf-8"),
 }
 CACHE_SECONDS = 300
 MAX_BODY = 200_000

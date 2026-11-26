@@ -7,7 +7,7 @@ const SIZES = { "1024x1024": 1, "1536x1024": 1.5, "1024x1536": 2 / 3 };
 const MAX_UNDO = 15, MAX_HISTORY = 40, MAX_SIDE = 2048, MIN_REGION = 256;
 const REGION_HINT = " This picture is a crop of a larger image. Apply the change only to the subject in the middle and keep the "
   + "framing, perspective, lighting and the outer edges unchanged so the result can be pasted back seamlessly.";
-const state = { tool: "pan", undo: [], redo: [], sel: null, draft: null, historyId: null, space: false,
+const state = { mode: "native", code: null, tool: "pan", undo: [], redo: [], sel: null, draft: null, historyId: null, space: false,
   z: { s: 1, x: 0, y: 0 }, pointers: new Map(), pinch: null, pan: null, stroke: false };
 
 // ---- canvas basics --------------------------------------------------------
@@ -55,11 +55,11 @@ function syncButtons() {
   $("undo").disabled = !state.undo.length;
   $("redo").disabled = !state.redo.length;
   $("download").disabled = !on;
-  $("revise-btn").disabled = !on;
+  $("revise-btn").disabled = state.mode === "code" ? !state.code : !on;
   $("apply-adjust").disabled = !on || !filterString();
   $("select-actions").hidden = !state.sel;
   $("opts-select").hidden = !(state.sel || state.tool === "lasso" || state.tool === "rect");
-  $("revise-btn").textContent = state.sel ? "Revisi area dipilih" : "Revisi dengan AI";
+  $("revise-btn").textContent = state.mode === "code" ? "Revisi kode" : state.sel ? "Revisi area dipilih" : "Revisi dengan AI";
 }
 
 function show(img) {
@@ -93,6 +93,7 @@ function applyZoom() {
 
 function fit() {
   const r = wrap.getBoundingClientRect();
+  if (!r.width || !r.height) return;  // hidden behind the code or video view
   const s = Math.min(1, (r.width - 40) / view.width, (r.height - 40) / view.height);
   state.z = { s, x: (r.width - view.width * s) / 2, y: (r.height - view.height * s) / 2 };
   applyZoom();
@@ -406,7 +407,8 @@ function status(text, error = false) {
 function busy(text) {
   $("busy").hidden = !text;
   if (text) $("busy-text").textContent = text;
-  document.querySelectorAll("#gen button, #revise button").forEach((b) => { b.disabled = Boolean(text) || (b.id === "revise-btn" && !hasImage()); });
+  document.querySelectorAll("#gen button, #revise button, #code-gen button, #code-run").forEach((b) => { b.disabled = Boolean(text); });
+  if (!text) syncButtons();
 }
 
 // ---- server calls ---------------------------------------------------------
@@ -496,6 +498,7 @@ $("gen").addEventListener("submit", (e) => {
 
 $("revise").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (state.mode === "code") return reviseCode($("instruction").value.trim());
   if (!hasImage()) return;
   bake();
   const model = $("model").value, instruction = $("instruction").value;
@@ -544,9 +547,10 @@ function tx(mode, fn) {
   }));
 }
 
-async function saveHistory(meta) {
+// blob: the thumbnail to keep, the canvas by default (videos pass their poster frame)
+async function saveHistory(meta, blob = null) {
   try {
-    const blob = await new Promise((r) => view.toBlob(r, "image/png"));
+    blob ||= await new Promise((r) => view.toBlob(r, "image/png"));
     const id = await tx("readwrite", (s) => s.add({ ...meta, at: Date.now(), blob }));
     const keys = await tx("readonly", (s) => s.getAllKeys());
     const extra = keys.slice(0, Math.max(0, keys.length - MAX_HISTORY));
@@ -569,8 +573,9 @@ async function renderHistory() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.dataset.id = item.id;
-    btn.title = `${item.kind === "revise" ? "Revisi" : item.kind === "upload" ? "Dibuka" : "Dibuat"}: ${item.prompt}`;
+    btn.title = `${({ revise: "Revisi", upload: "Dibuka", code: "Kode" })[item.kind] || "Dibuat"}: ${item.prompt}`;
     btn.setAttribute("aria-current", String(item.id === state.historyId));
+    if (item.code) btn.dataset.badge = item.output === "video" ? "Video" : item.lang === "svg" ? "SVG" : "JS";
     const img = document.createElement("img");
     img.alt = item.prompt;
     img.src = thumbUrls[i];
@@ -583,6 +588,7 @@ $("history").addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-id]");
   if (!btn) return;
   const item = await tx("readonly", (s) => s.get(+btn.dataset.id));
+  if (item.code) return openCodeItem(item);
   const url = URL.createObjectURL(item.blob);
   try {
     show(await loadImage(url));

@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+import urllib.error
 from io import BytesIO
 from pathlib import Path
 from unittest import mock
@@ -14,6 +15,10 @@ class Upstream(BytesIO):
 
     def __exit__(self, *exc):
         return False
+
+
+def http_error(code, body):
+    return urllib.error.HTTPError("http://router", code, "err", {}, BytesIO(body))
 
 
 def reply(text):
@@ -77,6 +82,39 @@ class Run(unittest.TestCase):
 
         with mock.patch.object(evals, "router", router):
             self.assertIsNone(evals.evaluate({}, "x/model"))
+
+    def test_drops_temperature_when_model_rejects_it(self):
+        bodies = []
+
+        def router(cfg, path, body, timeout=0):
+            bodies.append(dict(body))
+            if "temperature" in body:
+                raise http_error(400, b"Unsupported parameter: 'temperature' is not supported with this model.")
+            return reply("ANSWER: 4")
+
+        with mock.patch.object(evals, "router", router):
+            self.assertEqual(evals.ask({}, "gh/nano", "q"), "ANSWER: 4")
+        self.assertEqual(["temperature" in b for b in bodies], [True, False])
+
+    def test_waits_out_rate_limits(self):
+        calls = []
+
+        def router(cfg, path, body, timeout=0):
+            calls.append(1)
+            if len(calls) < 3:
+                raise http_error(429, b"Too Many Requests")
+            return reply("ANSWER: 4")
+
+        with mock.patch.object(evals, "router", router):
+            self.assertEqual(evals.ask({}, "oc/free", "q"), "ANSWER: 4")
+        self.assertEqual(len(calls), 3)
+
+    def test_gives_up_after_repeated_rate_limits(self):
+        def router(cfg, path, body, timeout=0):
+            raise http_error(429, b"Too Many Requests")
+
+        with mock.patch.object(evals, "router", router), self.assertRaises(urllib.error.HTTPError):
+            evals.ask({}, "oc/free", "q")
 
     def test_due_skips_aa_rated_and_fresh(self):
         models = [{"id": "a/rated", "chat": True}, {"id": "b/new", "chat": True}, {"id": "c/fresh", "chat": True},

@@ -149,7 +149,9 @@ function render() {
   const byScore = (a, b) => (b.rating?.share ?? -1) - (a.rating?.share ?? -1) || byName(a, b);
   const favs = live.filter((g) => g.routes.some((r) => state.favorites.includes(r.id))).sort(byScore);
   const groups = state.group === "tier"
-    ? TIER_ORDER.map((t) => [TIER_LABEL[t], live.filter((g) => (g.rating?.tier || "?") === t).sort(byScore)])
+    // audio, realtime and guard models cannot take a chat quiz, so they sit apart instead of under "not rated"
+    ? [...TIER_ORDER.map((t) => [TIER_LABEL[t], live.filter((g) => g.chat && (g.rating?.tier || "?") === t).sort(byScore)]),
+      ["Bukan chat", live.filter((g) => !g.chat).sort(byName)]]
     : FAMILY_ORDER.map((f) => [f, live.filter((g) => g.family === f).sort(byName)]);
   const sections = [...(favs.length ? [["Favorit", favs]] : []), ...groups.filter(([, gs]) => gs.length)];
   const notice = state.mode === "sensitive" ? `<p class="notice">Mode sensitif: hanya jalur yang kamu izinkan
@@ -160,6 +162,7 @@ function render() {
     + (down.length ? `<a href="#downtime" class="rail-down"><b>Downtime</b><span>${down.length}</span></a>` : "");
   board.innerHTML = notice + (sections.length ? sections.map(([f, gs]) => section(f, gs, f === "Favorit"
     ? "Model favorit juga jadi model yang di-pin di portal chat."
+    : f === "Bukan chat" ? `${gs.length} model audio, realtime, embedding dan guard. Soal Arka eval berupa chat, jadi model ini tidak diberi tier.`
     : `${gs.length} model`)).join("")
     : `<p class="empty">Tidak ada model yang cocok. Hapus kata kunci atau matikan filter.</p>`)
     + recheckBar(routes)

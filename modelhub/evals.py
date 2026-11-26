@@ -25,6 +25,7 @@ log = logging.getLogger("modelhub.evals")
 FILE = "arka-eval.json"
 TIMEOUT = 180
 PAUSE = 1.0
+RATE_LIMIT_WAITS = (20, 60)  # seconds to wait before each retry after a 429
 MAX_TOKENS = 4096  # room for reasoning models before the ANSWER line
 MAX_ERRORS = 3  # more transport errors than this and the model gets no score this round
 RETEST_DAYS = 30
@@ -33,9 +34,21 @@ RETEST_DAYS = 30
 def ask(cfg: dict, model_id: str, prompt: str) -> str:
     body = {"model": model_id, "messages": [{"role": "user", "content": prompt}], "max_tokens": MAX_TOKENS,
             "temperature": 0, "stream": False}
-    with router(cfg, "/chat/completions", body, timeout=TIMEOUT) as resp:
-        data = json.loads(resp.read().decode("utf-8", "replace"))
-    return ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    waits = list(RATE_LIMIT_WAITS)
+    while True:
+        try:
+            with router(cfg, "/chat/completions", body, timeout=TIMEOUT) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            return ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", "replace") if err.code == 400 else ""
+            if err.code == 400 and "temperature" in detail and "temperature" in body:
+                # reasoning models (GPT-5 family) reject a fixed temperature; their default is what they ship with
+                body = {k: v for k, v in body.items() if k != "temperature"}
+            elif err.code == 429 and waits:
+                time.sleep(waits.pop(0))  # free tiers allow a few requests per minute
+            else:
+                raise
 
 
 def evaluate(cfg: dict, model_id: str) -> dict | None:

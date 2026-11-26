@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arka Studio</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/hub.css">
+<style>
+.studio { max-width: 1440px; margin: 0 auto; padding: 20px 24px 28px; display: grid; gap: 20px;
+  grid-template-columns: 300px minmax(0, 1fr) 248px; align-items: start; }
+.panel { display: grid; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.panel h2 { font-size: 15px; margin: 0; letter-spacing: -0.01em; }
+.panel + .panel { margin-top: 14px; }
+.side { position: sticky; top: 84px; }
+.stage { display: grid; gap: 12px; min-width: 0; }
+.canvas-wrap { position: relative; display: grid; place-items: center; min-height: 420px; border-radius: 16px; overflow: hidden;
+  border: 1px solid var(--line); background: repeating-conic-gradient(var(--sunk) 0 25%, var(--panel) 0 50%) 0 0 / 22px 22px; }
+#view { display: block; max-width: 100%; max-height: calc(100vh - 220px); touch-action: none; }
+#view[data-tool=brush], #view[data-tool=text], #view[data-tool=crop] { cursor: crosshair; }
+.crop-box { position: absolute; border: 1.5px dashed #fff; box-shadow: 0 0 0 9999px rgb(0 0 0 / .45); pointer-events: none; }
+.placeholder { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--muted); padding: 24px; }
+.placeholder b { display: block; color: var(--ink); font-size: 18px; margin-bottom: 4px; }
+.busy { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 70%, transparent);
+  font-weight: 600; }
+.busy span::after { content: ""; display: inline-block; width: 14px; height: 14px; margin-left: 10px; vertical-align: -2px;
+  border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.toolbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+.tool { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  border-radius: 9px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+.tool svg { width: 16px; height: 16px; }
+.tool[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
+.tool:disabled { opacity: .45; cursor: default; }
+.slider { display: grid; grid-template-columns: 74px minmax(0, 1fr) 36px; align-items: center; gap: 8px; font-size: 13px; }
+.slider output { font: 12px var(--mono); color: var(--muted); text-align: right; }
+.slider input { width: 100%; accent-color: var(--accent); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.row input[type=color] { width: 36px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: none; }
+.tool-opts[hidden] { display: none; }
+.history { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.history button { flex: none; position: relative; width: 84px; height: 84px; padding: 0; border-radius: 10px; overflow: hidden;
+  border: 1px solid var(--line); background: var(--sunk); cursor: pointer; }
+.history button[aria-current=true] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.history img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.history .empty { color: var(--muted); font-size: 13px; padding: 4px 0; }
+.status-line { font-size: 13px; color: var(--muted); min-height: 20px; }
+.status-line.error { color: var(--danger); }
+.note { font-size: 12.5px; color: var(--muted); margin: 0; }
+@media (max-width: 1100px) { .studio { grid-template-columns: 1fr; } .side { position: static; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="bar-inner">
+    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26">Arka Studio</a>
+    <nav class="navlinks"><a href="/">Katalog</a><a href="/try">Sandbox</a><a href="/docs">Docs &amp; API key</a></nav>
+  </div>
+</header>
+
+<div class="studio">
+  <aside class="side">
+    <form class="panel" id="gen">
+      <h2>Buat gambar</h2>
+      <label class="field">Prompt
+        <textarea id="prompt" rows="4" maxlength="4000" placeholder="Matahari terbit di atas laut tenang, ilustrasi flat" required></textarea>
+      </label>
+      <div class="row2">
+        <label class="field">Model <select id="model"></select></label>
+        <label class="field">Ukuran <select id="size">
+          <option value="1024x1024">Persegi</option><option value="1536x1024">Lanskap</option><option value="1024x1536">Potret</option>
+        </select></label>
+      </div>
+      <button class="btn" type="submit">Buat gambar</button>
+      <label class="tool" style="justify-content:center">Buka gambar sendiri
+        <input type="file" id="open" accept="image/png,image/jpeg,image/webp" hidden></label>
+    </form>
+    <form class="panel" id="revise">
+      <h2>Minta AI revisi</h2>
+      <label class="field">Instruksi
+        <textarea id="instruction" rows="3" maxlength="4000" placeholder="Ganti langit jadi senja, tambahkan perahu kecil" required></textarea>
+      </label>
+      <p class="note">Gambar di kanvas saat ini (termasuk coretan dan teksmu) dikirim sebagai acuan.</p>
+      <button class="btn" type="submit" id="revise-btn" disabled>Revisi dengan AI</button>
+    </form>
+  </aside>
+
+  <main class="stage">
+    <div class="toolbar" role="toolbar" aria-label="Alat edit">
+      <button class="tool" type="button" data-tool="none" aria-pressed="true">Lihat</button>
+      <button class="tool" type="button" data-tool="brush" aria-pressed="false">Kuas</button>
+      <button class="tool" type="button" data-tool="text" aria-pressed="false">Teks</button>
+      <button class="tool" type="button" data-tool="crop" aria-pressed="false">Potong</button>
+      <span class="sep"></span>
+      <button class="tool" type="button" data-act="rotate" title="Putar 90°">Putar</button>
+      <button class="tool" type="button" data-act="flipx" title="Balik horizontal">Balik ↔</button>
+      <button class="tool" type="button" data-act="flipy" title="Balik vertikal">Balik ↕</button>
+      <span class="sep"></span>
+      <button class="tool" type="button" data-act="undo" id="undo" disabled title="Ctrl+Z">Urungkan</button>
+      <button class="tool" type="button" data-act="redo" id="redo" disabled title="Ctrl+Shift+Z">Ulangi</button>
+      <span class="sep"></span>
+      <button class="tool" type="button" data-act="download" id="download" disabled>Unduh PNG</button>
+    </div>
+    <div class="canvas-wrap" id="wrap">
+      <canvas id="view" data-tool="none" hidden></canvas>
+      <div class="crop-box" id="crop-box" hidden></div>
+      <div class="placeholder" id="placeholder"><div><b>Kanvas masih kosong</b>Tulis prompt lalu buat gambar, atau buka gambar sendiri.</div></div>
+      <div class="busy" id="busy" hidden><span id="busy-text">Membuat gambar</span></div>
+    </div>
+    <p class="status-line" id="status" role="status"></p>
+    <section class="panel">
+      <h2>Riwayat</h2>
+      <div class="history" id="history"><span class="empty">Belum ada gambar. Riwayat tersimpan di browser ini saja.</span></div>
+    </section>
+  </main>
+
+  <aside class="side">
+    <section class="panel">
+      <h2>Penyesuaian</h2>
+      <label class="slider">Kecerahan <input type="range" id="brightness" min="0" max="200" value="100"><output>100</output></label>
+      <label class="slider">Kontras <input type="range" id="contrast" min="0" max="200" value="100"><output>100</output></label>
+      <label class="slider">Saturasi <input type="range" id="saturate" min="0" max="200" value="100"><output>100</output></label>
+      <label class="slider">Blur <input type="range" id="blur" min="0" max="10" value="0"><output>0</output></label>
+      <div class="row"><button class="btn" type="button" id="apply-adjust" disabled>Terapkan</button>
+        <button class="btn quiet" type="button" id="reset-adjust">Reset</button></div>
+    </section>
+    <section class="panel tool-opts" id="opts-brush" hidden>
+      <h2>Kuas</h2>
+      <div class="row"><input type="color" id="brush-color" value="#ff6a3d" aria-label="Warna kuas">
+        <label class="slider" style="flex:1;grid-template-columns:44px 1fr 30px">Ukuran <input type="range" id="brush-size" min="1" max="80" value="12"><output>12</output></label></div>
+    </section>
+    <section class="panel tool-opts" id="opts-text" hidden>
+      <h2>Teks</h2>
+      <label class="field">Isi teks <input type="text" id="text-value" value="Arka" maxlength="200"></label>
+      <div class="row"><input type="color" id="text-color" value="#ffffff" aria-label="Warna teks">
+        <label class="slider" style="flex:1;grid-template-columns:44px 1fr 30px">Ukuran <input type="range" id="text-size" min="12" max="240" value="64"><output>64</output></label></div>
+      <p class="note">Klik di kanvas untuk menaruh teks.</p>
+    </section>
+    <section class="panel tool-opts" id="opts-crop" hidden>
+      <h2>Potong</h2>
+      <p class="note">Seret di kanvas untuk memilih area.</p>
+      <button class="btn" type="button" id="apply-crop" disabled>Potong area</button>
+    </section>
+  </aside>
+</div>
+<script src="/studio.js"></script>
+</body>
+</html>

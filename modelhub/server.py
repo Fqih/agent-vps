@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from digest import load_env, model_config
-from modelhub import arka, keys, owui, rank, store
+from modelhub import arka, keys, owui, rank, store, studio
 from modelhub.guard import find_secrets
 
 log = logging.getLogger("modelhub")
@@ -31,6 +31,7 @@ PAGES = {  # fixed whitelist; nothing else on disk is served
     "/try": ("try.html", "text/html; charset=utf-8"), "/docs": ("docs.html", "text/html; charset=utf-8"), "/hub.css": ("hub.css", "text/css; charset=utf-8"),
     "/hub.js": ("hub.js", "text/javascript; charset=utf-8"), "/favicon.svg": ("brand/favicon.svg", "image/svg+xml"),
     "/logos.js": ("logos.js", "text/javascript; charset=utf-8"),
+    "/studio": ("studio.html", "text/html; charset=utf-8"), "/studio.js": ("studio.js", "text/javascript; charset=utf-8"),
 }
 CACHE_SECONDS = 300
 MAX_BODY = 200_000
@@ -194,12 +195,12 @@ class Handler(BaseHTTPRequestHandler):
         log.info("created 9Router key %r", created.get("name"))
         return self.send_json(201, created)
 
-    def read_json(self) -> dict:
+    def read_json(self, limit: int = MAX_BODY) -> dict:
         # JSON-only POSTs: a cross-site form cannot send this content type without a CORS preflight
         if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
             raise PermissionError("Content-Type harus application/json")
         size = int(self.headers.get("Content-Length") or 0)
-        if not 0 < size <= MAX_BODY:
+        if not 0 < size <= limit:
             raise OverflowError("request terlalu besar")
         return json.loads(self.rfile.read(size))
 
@@ -218,6 +219,8 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as err:
                 return self.openai_error(502, f"9Router tidak bisa dihubungi: {err}")
             return self.send_json(200, {"object": "list", "data": models})
+        if path == "/api/studio":
+            return self.send_json(200, {"models": list(studio.MODELS), "sizes": list(studio.SIZES)})
         if path == "/api/models":
             try:
                 return self.send_json(200, self.models_payload())
@@ -229,12 +232,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/v1/chat/completions":  # bearer-key API, so no Host check (no cookies to ride on)
             return self.arka_chat()
-        if self.path not in ("/api/chat", "/api/favorites", "/api/keys", "/api/recheck"):
+        if self.path not in ("/api/chat", "/api/favorites", "/api/keys", "/api/recheck", "/api/studio/image"):
             return self.send_json(404, {"error": "not found"})
         if not self.host_ok():
             return self.send_json(403, {"error": "host tidak diizinkan"})
         try:
-            body = self.read_json()
+            body = self.read_json(studio.MAX_BODY if self.path == "/api/studio/image" else MAX_BODY)
         except PermissionError as err:
             return self.send_json(415, {"error": str(err)})
         except OverflowError as err:
@@ -247,6 +250,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.keys_post(body)
         if self.path == "/api/recheck":
             return self.start_recheck(body)
+        if self.path == "/api/studio/image":
+            return self.studio_image(body)
         try:
             request = validate(body, catalog(self.server.cfg))
         except SecretsFound as err:
@@ -272,6 +277,24 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 log.info("client closed the stream")
 
+
+    def studio_image(self, body) -> None:
+        try:
+            request = studio.image_request(body)
+        except ValueError as err:
+            return self.send_json(400, {"error": str(err)})
+        try:
+            with router(self.server.cfg, "/images/generations", request, timeout=TIMEOUT) as resp:
+                image = studio.first_image(json.loads(resp.read()))
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", "replace")[:500]
+            return self.send_json(502, {"error": f"9Router {err.code}: {detail}"})
+        except OSError as err:
+            return self.send_json(502, {"error": f"9Router tidak bisa dihubungi: {err}"})
+        except ValueError as err:
+            return self.send_json(502, {"error": str(err)})
+        log.info("studio %s %s", request["model"], "revise" if "image" in request else "generate")
+        return self.send_json(200, {"image": image, "model": request["model"]})
 
     def bearer(self) -> str:
         auth = self.headers.get("Authorization") or ""

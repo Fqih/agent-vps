@@ -24,7 +24,7 @@ check() {  # check <name> <ok?>
 
 up http://127.0.0.1:20128/v1/models && r=up || r="9Router tidak merespons (port 20128)"
 check 9router "$r"
-up http://127.0.0.1:8095/ && r=up || r="Model Hub mati. Cek: journalctl -u modelhub"
+up http://127.0.0.1:8095/ && r=up || r="Arka Hub mati. Cek: journalctl -u modelhub"
 check modelhub "$r"
 up http://127.0.0.1:3010/health && r=up || r="portal chat (Open WebUI) tidak merespons. Cek: docker logs open-webui"
 check portal "$r"

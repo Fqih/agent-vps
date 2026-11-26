@@ -1,5 +1,5 @@
 // Open WebUI loads /static/loader.js on every page (empty by default). This one shows a
-// "Model Hub" entry in the sidebar, right under Search.
+// "Arka Hub" entry in the sidebar, right under Search.
 // Svelte owns the sidebar DOM: inserting a node there breaks its updates (chat list stuck on
 // "Loading...", menus dead). So the entry lives outside the app, appended to <body>, and the
 // gap under Search is made with CSS only; the entry is then positioned over that gap.
@@ -21,8 +21,8 @@
   const link = document.createElement("a");
   link.className = "modelhub-link";
   link.href = HUB;
-  link.title = link.ariaLabel = "Buka Model Hub";
-  link.innerHTML = `${ICON}<span>Model Hub</span>`;
+  link.title = link.ariaLabel = "Buka Arka Hub";
+  link.innerHTML = `${ICON}<span>Arka Hub</span>`;
   link.hidden = true;
 
   // guests through the tunnel never see the hub link; the role comes from the portal's own session

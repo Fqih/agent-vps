@@ -302,7 +302,8 @@ class Http(unittest.TestCase):
         return urllib.request.urlopen(req, timeout=5)
 
     def test_index_and_models(self):
-        self.assertIn(b"Model Hub", urllib.request.urlopen(self.base + "/", timeout=5).read())
+        self.assertIn(b"Arka Hub", urllib.request.urlopen(self.base + "/", timeout=5).read())
+        self.assertIn(b"<svg", urllib.request.urlopen(self.base + "/favicon.svg", timeout=5).read())
         self.assertIn(b"Sandbox", urllib.request.urlopen(self.base + "/try?model=cc%2Fclaude-sonnet-5", timeout=5).read())
         css = urllib.request.urlopen(self.base + "/hub.css", timeout=5)
         self.assertTrue(css.headers["Content-Type"].startswith("text/css"))

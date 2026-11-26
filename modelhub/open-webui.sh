@@ -4,6 +4,10 @@
 # ~/.config/open-webui.env (600) holds OPENAI_API_BASE_URL and OPENAI_API_KEY (the 9Router key).
 set -euo pipefail
 TAG="${1:-v0.13.4}"
+HERE="$(dirname "$(readlink -f "$0")")"
+# Arka icons over Open WebUI's (allowed for <=50 users, see docs.openwebui.com/license); copied to /static at start
+BRAND=(-v "$HERE/brand/favicon.png:/app/build/favicon.png:ro")
+for f in "$HERE"/brand/*.{png,ico,svg}; do BRAND+=(-v "$f:/app/build/static/${f##*/}:ro"); done
 sudo docker pull -q "ghcr.io/open-webui/open-webui:$TAG"
 sudo docker rm -f open-webui 2>/dev/null || true
 sudo docker run -d --name open-webui --restart unless-stopped --network host --memory 900m \
@@ -12,8 +16,8 @@ sudo docker run -d --name open-webui --restart unless-stopped --network host --m
   -e DEFAULT_USER_ROLE=pending -e ENABLE_COMMUNITY_SHARING=false \
   -e ANONYMIZED_TELEMETRY=false -e DO_NOT_TRACK=true -e SCARF_NO_ANALYTICS=true \
   -e ENABLE_API_KEYS=true -e RAG_FILE_MAX_SIZE=25 -e RAG_FILE_MAX_COUNT=10 \
-  -e WEBUI_NAME="Fqih Chat" -v open-webui:/app/backend/data \
-  -v "$(dirname "$(readlink -f "$0")")/owui-loader.js:/app/build/static/loader.js:ro" \
+  -e WEBUI_NAME="Arka" -v open-webui:/app/backend/data \
+  -v "$HERE/owui-loader.js:/app/build/static/loader.js:ro" "${BRAND[@]}" \
   "ghcr.io/open-webui/open-webui:$TAG"
 sudo tailscale serve --bg --tcp 3010 tcp://127.0.0.1:3010   # http://agent-vps:3010
 # HTTPS (mic, clipboard): needs "HTTPS certificates" on in the Tailscale admin console, else serve waits forever

@@ -10,12 +10,6 @@ const CAPS = {
   audioInput: { label: "Audio", icon: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
 };
 
-function provColor(provider) {
-  let h = 0;
-  for (const ch of provider || "") h = (h * 31 + ch.charCodeAt(0)) % 360;
-  return `hsl(${h} 60% 55%)`;
-}
-
 function fmtTokens(n) {
   if (!n) return "?";
   if (n >= 1e6) return `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M`;
@@ -74,6 +68,45 @@ function scoreBadge(rating) {
   }
   const title = `Artificial Analysis Intelligence Index: ${rating.score} (${rating.name})${rating.approx ? ", perkiraan dari model dasar" : ""}`;
   return `<span class="score tier-${rating.tier}" title="${esc(title)}"><b>${rating.tier}</b>${rating.approx ? "≈" : ""}${rating.score.toFixed(1)}</span>`;
+}
+
+// who makes the model (not who serves it): name patterns first, then the catalog family
+const VENDOR_RULES = [
+  ["anthropic", /claude/], ["openai", /^(gpt|o\d|codex|chat-latest|openai|whisper|omni-moderation|dall-e|sora|tts-)/],
+  ["google", /gemini|gemma/], ["microsoft", /copilot|^mai-/], ["tencent", /^hy\d|hunyuan/], ["alibaba", /^wan\d/],
+  ["xai", /grok/], ["deepseek", /deepseek/], ["qwen", /qwen|qwq/], ["zhipu", /glm/], ["moonshot", /kimi|moonshot/],
+  ["minimax", /minimax/], ["xiaomi", /mimo/], ["nvidia", /nemotron|nvidia|nvclip|parakeet|riva|canary|cosmos/], ["meta", /llama/],
+  ["mistral", /mistral|codestral|devstral|magistral/],
+];
+const VENDOR_BY_FAMILY = { Gemini: "google", Claude: "anthropic", "GPT / OpenAI": "openai", DeepSeek: "deepseek",
+  Qwen: "qwen", GLM: "zhipu", Kimi: "moonshot", Grok: "xai", MiniMax: "minimax", MiMo: "xiaomi" };
+
+function vendorOf(g) {
+  return VENDOR_RULES.find(([, re]) => re.test(g.key))?.[0] || VENDOR_BY_FAMILY[g.family] || null;
+}
+
+function vendorMark(g) {
+  const v = typeof LOGOS === "object" ? LOGOS[vendorOf(g)] : null;
+  if (!v && g.family === "Combos / auto") return `<span class="mark combo" title="Combo 9Router"><img src="/favicon.svg" alt=""></span>`;
+  if (!v) return `<span class="mark mono" aria-hidden="true">${esc(g.name.charAt(0))}</span>`;
+  return `<span class="mark" style="--brand:${v.color || "var(--ink)"}" title="${esc(v.label)}">`
+    + `<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="${v.rule}" aria-hidden="true">${v.body}</svg></span>`;
+}
+
+function vendorLabel(g) {
+  const known = typeof LOGOS === "object" && LOGOS[vendorOf(g)]?.label;
+  return known || (g.family === "Combos / auto" ? "Combo 9Router" : "");
+}
+
+// the tier as a report-card grade; a dashed ring marks scores from our own Arka eval
+function gradeBadge(rating) {
+  if (!rating) return `<span class="grade none" title="Belum dinilai"><b>?</b></span>`;
+  const arka = rating.source === "arka";
+  const title = arka
+    ? `Arka eval: ${rating.correct}/${rating.total} soal benar${rating.failed?.length ? `; salah: ${rating.failed.join(", ")}` : ""}`
+    : `Artificial Analysis Intelligence Index ${rating.score} (${rating.name})${rating.approx ? ", perkiraan dari model dasar" : ""}`;
+  const small = arka ? `${rating.correct}/${rating.total}` : `${rating.approx ? "≈" : ""}${rating.score.toFixed(1)}`;
+  return `<span class="grade tier-${rating.tier}${arka ? " self" : ""}" title="${esc(title)}"><b>${rating.tier}</b><small>${small}</small></span>`;
 }
 
 function getMode() {

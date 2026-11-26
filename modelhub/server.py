@@ -30,6 +30,7 @@ PAGES = {  # fixed whitelist; nothing else on disk is served
     "/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/try": ("try.html", "text/html; charset=utf-8"), "/docs": ("docs.html", "text/html; charset=utf-8"), "/hub.css": ("hub.css", "text/css; charset=utf-8"),
     "/hub.js": ("hub.js", "text/javascript; charset=utf-8"), "/favicon.svg": ("brand/favicon.svg", "image/svg+xml"),
+    "/logos.js": ("logos.js", "text/javascript; charset=utf-8"),
 }
 CACHE_SECONDS = 300
 MAX_BODY = 200_000

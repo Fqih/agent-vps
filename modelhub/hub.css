@@ -36,8 +36,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .navlink { margin-left: auto; font-weight: 600; text-decoration: none; }
 .navlinks { margin-left: auto; display: flex; gap: 18px; }
 .navlinks a { font-weight: 600; text-decoration: none; }
-.dots { display: inline-flex; }
-.dots .dot + .dot { margin-left: -3px; box-shadow: 0 0 0 1.5px var(--panel); }
 
 /* filters */
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -57,11 +55,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .family { scroll-margin-top: 130px; margin-bottom: 36px; }
 .family h2 { font-size: 22px; letter-spacing: -0.02em; margin: 0 0 4px; }
 .family p { color: var(--muted); margin: 0 0 14px; font-size: 14px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
 
 /* model card */
-.card { position: relative; display: grid; gap: 10px; padding: 14px 14px 12px; background: var(--panel); border: 1px solid var(--line);
-  border-radius: 12px; text-decoration: none; color: inherit; transition: border-color .12s; min-width: 0; }
+.card { position: relative; display: grid; gap: 12px; padding: 14px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 14px; text-decoration: none; color: inherit; transition: border-color .12s; min-width: 0; }
 .card:hover, .card:focus-within { border-color: var(--accent); }
 .card.picked { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .card-link { color: inherit; text-decoration: none; }
@@ -83,8 +81,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .score { margin-left: auto; display: inline-flex; gap: 5px; align-items: baseline; font-size: 12px;
   font-variant-numeric: tabular-nums; color: var(--muted); }
 .score b { font-size: 12px; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 5px; color: #fff; }
-.tier-S b { background: #c2410c; } .tier-A b { background: #b7791f; } .tier-B b { background: #2b59c3; }
-.tier-C b { background: #4b6a88; } .tier-D b { background: #6b7280; }
+.score.tier-S b { background: #c2410c; } .score.tier-A b { background: #b7791f; } .score.tier-B b { background: #2b59c3; }
+.score.tier-C b { background: #4b6a88; } .score.tier-D b { background: #6b7280; }
 .score.arka i { font-style: normal; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .modes { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--panel); }
 .modes button { border: 0; background: none; padding: 6px 12px; font-size: 13px; color: var(--muted); cursor: pointer; }
@@ -112,19 +110,36 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tray-list { display: flex; flex-wrap: wrap; gap: 6px; font: 13px var(--mono); }
 .tray-list span { background: var(--accent-soft); padding: 2px 8px; border-radius: 6px; }
 .card.dim { opacity: .6; }
-.card-top { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; min-width: 0; }
 .card > * { min-width: 0; }
-.card-top .prov { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.card-top > :not(.prov) { flex: none; }
-.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--prov, var(--faint)); }
-.card-top .kind { margin-left: auto; font-size: 12px; }
-.model { font: 600 16px/1.3 var(--sans); letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 11px; align-items: center; }
+.mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 13%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 24%, transparent); }
+.mark svg { width: 22px; height: 22px; }
+.mark.mono { --brand: var(--muted); font: 700 17px/1 var(--sans); }
+.mark.combo { --brand: #ff8a4c; }
+.mark.combo img { width: 30px; height: 30px; border-radius: 8px; }
+.card-title { display: grid; gap: 2px; min-width: 0; }
+.model { display: block; font: 600 15.5px/1.25 var(--sans); letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.maker { font-size: 12.5px; color: var(--ink); opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.maker span { color: var(--muted); }
+.grade { --tier: var(--faint); display: grid; justify-items: center; min-width: 42px; padding: 5px 6px 4px; border-radius: 10px;
+  color: var(--tier); background: color-mix(in srgb, var(--tier) 14%, transparent); line-height: 1; }
+.grade b { font: 700 19px/1 var(--sans); }
+.grade small { margin-top: 3px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.grade.self { outline: 1.5px dashed color-mix(in srgb, var(--tier) 65%, transparent); outline-offset: -1.5px; }
+.grade.tier-S { --tier: #e2561d; } .grade.tier-A { --tier: #d18a0c; } .grade.tier-B { --tier: #3b6fd8; }
+.grade.tier-C { --tier: #5f7d99; } .grade.tier-D { --tier: #7b8491; }
+.card-mid { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.card-mid .caps { margin-right: auto; }
+.card-foot { display: flex; align-items: flex-end; gap: 8px; }
+.card-foot .ruler { flex: 1; min-width: 0; }
+.card-foot .kind { font-size: 12px; color: var(--muted); }
 .caps { display: flex; gap: 10px; color: var(--faint); }
 .caps svg { width: 16px; height: 16px; }
 .caps .on { color: var(--ink); }
 .ruler { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .ruler-track { height: 4px; border-radius: 2px; background: var(--sunk); overflow: hidden; }
-.ruler-fill { height: 100%; background: var(--prov, var(--accent)); border-radius: 2px; }
+.ruler-fill { height: 100%; background: color-mix(in srgb, var(--ink) 32%, transparent); border-radius: 2px; }
 .ruler-row { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .empty { color: var(--muted); padding: 40px 0; }
 .error-box { background: var(--danger-soft); color: var(--danger); border-radius: 10px; padding: 12px 14px; }

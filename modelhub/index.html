@@ -6,6 +6,7 @@
 <title>Arka Hub</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/hub.css">
+<script src="/logos.js"></script>
 <script src="/hub.js"></script>
 </head>
 <body>
@@ -60,22 +61,33 @@ function card(g) {
   const fav = g.routes.some((r) => state.favorites.includes(r.id)), picked = state.picked.includes(g.key);
   const best = bestRoute(g);
   const providers = [...new Set(g.routes.map((r) => r.provider_label))];
-  const via = providers.length === 1 ? providers[0] : `${providers.length} jalur`;
-  const dots = g.routes.slice(0, 4).map((r) => `<span class="dot" style="--prov:${provColor(r.provider)}"></span>`).join("");
-  const name = `<div class="model">${esc(g.name)}</div>`;
+  const via = providers.length === 1 ? `lewat ${providers[0]}` : `${providers.length} jalur`;
+  const name = `<span class="model">${esc(g.name)}</span>`, maker = vendorLabel(g);
   const tools = g.chat ? `<span class="card-tools">
       <button class="icon-btn pick" type="button" data-pick="${esc(g.key)}" aria-pressed="${picked}" title="Pilih untuk dibandingkan" aria-label="Pilih ${esc(g.name)} untuk dibandingkan">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/>${picked ? '<path d="m8 12 3 3 5-6"/>' : ""}</svg></button>
       <button class="icon-btn fav" type="button" data-fav="${esc(g.key)}" aria-pressed="${fav}" title="Favorit, ikut di-pin di portal" aria-label="Favoritkan ${esc(g.name)}">${STAR}</button>
     </span>` : `<span class="card-tools kind">bukan chat</span>`;
-  return `<article class="card${g.chat ? "" : " dim"}${picked ? " picked" : ""}" style="--prov:${provColor(best.provider)}">
-    <div class="card-top"><span class="dots">${dots}</span><span class="prov" title="Lewat ${esc(providers.join(", "))}">${esc(via)}</span>${g.sensitive ? '<span class="chip-sensitive" title="Ada jalur yang kamu izinkan untuk data sensitif">NDA</span>' : ""}${healthBadge(g.health)}${tools}</div>
-    ${g.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(best.id)}${state.mode === "sensitive" ? "&mode=sensitive" : ""}">${name}</a>` : name}
-    <div class="caps" aria-label="Kemampuan: ${esc(g.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}${scoreBadge(g.rating)}</div>
-    <div class="ruler">
-      <div class="ruler-track"><div class="ruler-fill" style="width:${ctxPercent(g.context)}%"></div></div>
-      <div class="ruler-row"><span>Konteks ${fmtTokens(g.context)}</span><span>Output ${fmtTokens(g.max_output)}</span></div>
+  return `<article class="card${g.chat ? "" : " dim"}${picked ? " picked" : ""}">
+    <header class="card-head">
+      ${vendorMark(g)}
+      <div class="card-title">
+        ${g.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(best.id)}${state.mode === "sensitive" ? "&mode=sensitive" : ""}">${name}</a>` : name}
+        <span class="maker">${maker ? `${esc(maker)} ` : ""}<span title="Lewat ${esc(providers.join(", "))}">${esc(maker ? via : via.charAt(0).toUpperCase() + via.slice(1))}</span></span>
+      </div>
+      ${gradeBadge(g.rating)}
+    </header>
+    <div class="card-mid">
+      <div class="caps" aria-label="Kemampuan: ${esc(g.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}</div>
+      ${g.sensitive ? '<span class="chip-sensitive" title="Ada jalur yang kamu izinkan untuk data sensitif">NDA</span>' : ""}${healthBadge(g.health)}
     </div>
+    <footer class="card-foot">
+      <div class="ruler" title="Konteks ${fmtTokens(g.context)} token, output maks ${fmtTokens(g.max_output)}">
+        <div class="ruler-track"><div class="ruler-fill" style="width:${ctxPercent(g.context)}%"></div></div>
+        <div class="ruler-row"><span>${fmtTokens(g.context)} konteks</span><span>${fmtTokens(g.max_output)} output</span></div>
+      </div>
+      ${tools}
+    </footer>
   </article>`;
 }
 

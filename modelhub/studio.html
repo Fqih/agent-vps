@@ -14,11 +14,24 @@
 .panel + .panel { margin-top: 14px; }
 .side { position: sticky; top: 84px; }
 .stage { display: grid; gap: 12px; min-width: 0; }
-.canvas-wrap { position: relative; display: grid; place-items: center; min-height: 420px; border-radius: 16px; overflow: hidden;
+.canvas-wrap { position: relative; height: clamp(420px, calc(100vh - 230px), 900px); border-radius: 16px; overflow: hidden;
+  touch-action: none; user-select: none; -webkit-user-select: none;
   border: 1px solid var(--line); background: repeating-conic-gradient(var(--sunk) 0 25%, var(--panel) 0 50%) 0 0 / 22px 22px; }
-#view { display: block; max-width: 100%; max-height: calc(100vh - 220px); touch-action: none; }
-#view[data-tool=brush], #view[data-tool=text], #view[data-tool=crop] { cursor: crosshair; }
-.crop-box { position: absolute; border: 1.5px dashed #fff; box-shadow: 0 0 0 9999px rgb(0 0 0 / .45); pointer-events: none; }
+#stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+#stage canvas { display: block; }
+#fx { position: absolute; inset: 0; pointer-events: none; }
+#overlay { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+#overlay .sel-fill { fill: rgb(59 130 246 / .14); }
+#overlay .sel-under { fill: none; stroke: #000; stroke-width: calc(2.5px / var(--zs, 1)); }
+#overlay .sel-ants { fill: none; stroke: #fff; stroke-width: calc(1.5px / var(--zs, 1));
+  stroke-dasharray: calc(6px / var(--zs, 1)) calc(5px / var(--zs, 1)); animation: ants .6s linear infinite; }
+@keyframes ants { to { stroke-dashoffset: calc(-11px / var(--zs, 1)); } }
+.canvas-wrap[data-tool=pan] { cursor: grab; } .canvas-wrap.dragging { cursor: grabbing; }
+.canvas-wrap[data-tool=lasso], .canvas-wrap[data-tool=rect], .canvas-wrap[data-tool=brush], .canvas-wrap[data-tool=text] { cursor: crosshair; }
+.zoombar { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 2px; padding: 3px; border-radius: 11px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(10px); border: 1px solid var(--line); }
+.zoombar button { min-width: 32px; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; font: 13px var(--mono); }
+.zoombar button:hover { background: var(--sunk); }
 .placeholder { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--muted); padding: 24px; }
 .placeholder b { display: block; color: var(--ink); font-size: 18px; margin-bottom: 4px; }
 .busy { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 70%, transparent);
@@ -81,17 +94,18 @@
       <label class="field">Instruksi
         <textarea id="instruction" rows="3" maxlength="4000" placeholder="Ganti langit jadi senja, tambahkan perahu kecil" required></textarea>
       </label>
-      <p class="note">Gambar di kanvas saat ini (termasuk coretan dan teksmu) dikirim sebagai acuan.</p>
+      <p class="note" id="revise-note">Gambar di kanvas saat ini (termasuk coretan dan teksmu) dikirim sebagai acuan. Pilih area dengan Lasso atau Kotak supaya hanya bagian itu yang diubah.</p>
       <button class="btn" type="submit" id="revise-btn" disabled>Revisi dengan AI</button>
     </form>
   </aside>
 
   <main class="stage">
     <div class="toolbar" role="toolbar" aria-label="Alat edit">
-      <button class="tool" type="button" data-tool="none" aria-pressed="true">Lihat</button>
+      <button class="tool" type="button" data-tool="pan" aria-pressed="true" title="Geser kanvas (atau tahan Spasi)">Geser</button>
+      <button class="tool" type="button" data-tool="lasso" aria-pressed="false" title="Lingkari objek yang mau diedit">Lasso</button>
+      <button class="tool" type="button" data-tool="rect" aria-pressed="false" title="Pilih area kotak">Kotak</button>
       <button class="tool" type="button" data-tool="brush" aria-pressed="false">Kuas</button>
       <button class="tool" type="button" data-tool="text" aria-pressed="false">Teks</button>
-      <button class="tool" type="button" data-tool="crop" aria-pressed="false">Potong</button>
       <span class="sep"></span>
       <button class="tool" type="button" data-act="rotate" title="Putar 90°">Putar</button>
       <button class="tool" type="button" data-act="flipx" title="Balik horizontal">Balik ↔</button>
@@ -102,10 +116,18 @@
       <span class="sep"></span>
       <button class="tool" type="button" data-act="download" id="download" disabled>Unduh PNG</button>
     </div>
-    <div class="canvas-wrap" id="wrap">
-      <canvas id="view" data-tool="none" hidden></canvas>
-      <div class="crop-box" id="crop-box" hidden></div>
+    <div class="canvas-wrap" id="wrap" data-tool="pan">
+      <div class="stage" id="stage" hidden>
+        <canvas id="view"></canvas>
+        <canvas id="fx" hidden></canvas>
+        <svg id="overlay" aria-hidden="true"></svg>
+      </div>
       <div class="placeholder" id="placeholder"><div><b>Kanvas masih kosong</b>Tulis prompt lalu buat gambar, atau buka gambar sendiri.</div></div>
+      <div class="zoombar" id="zoombar" hidden>
+        <button type="button" data-zoom="out" aria-label="Perkecil">−</button>
+        <button type="button" data-zoom="fit" id="zoom-level" title="Pas ke layar">100%</button>
+        <button type="button" data-zoom="in" aria-label="Perbesar">+</button>
+      </div>
       <div class="busy" id="busy" hidden><span id="busy-text">Membuat gambar</span></div>
     </div>
     <p class="status-line" id="status" role="status"></p>
@@ -137,10 +159,14 @@
         <label class="slider" style="flex:1;grid-template-columns:44px 1fr 30px">Ukuran <input type="range" id="text-size" min="12" max="240" value="64"><output>64</output></label></div>
       <p class="note">Klik di kanvas untuk menaruh teks.</p>
     </section>
-    <section class="panel tool-opts" id="opts-crop" hidden>
-      <h2>Potong</h2>
-      <p class="note">Seret di kanvas untuk memilih area.</p>
-      <button class="btn" type="button" id="apply-crop" disabled>Potong area</button>
+    <section class="panel tool-opts" id="opts-select" hidden>
+      <h2>Pilih area</h2>
+      <p class="note" id="select-hint">Lasso: seret melingkari objek. Kotak: seret dari sudut ke sudut.</p>
+      <div id="select-actions" hidden>
+        <p class="note">Revisi AI, kuas dan penyesuaian sekarang hanya mengubah area ini.</p>
+        <div class="row" style="margin-top:10px"><button class="btn quiet" type="button" id="crop-sel">Potong ke area</button>
+          <button class="btn quiet" type="button" id="clear-sel">Hapus pilihan</button></div>
+      </div>
     </section>
   </aside>
 </div>

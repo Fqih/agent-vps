@@ -70,30 +70,31 @@ function ruler(g) {
     <div class="ruler-row"><span>${fmtTokens(g.context)} konteks</span><span>${fmtTokens(g.max_output)} output</span></div></div>`;
 }
 
-// hero extras: one honest summary line, context vs output bars, and the latency of every checked route
-function heroDetail(g, providers) {
-  const on = Object.keys(CAPS).filter((k) => g.caps.includes(k)).map((k) => CAPS[k].label);
-  const routes = g.routes.filter((r) => r.health?.ok);
-  const fastest = routes.length ? Math.min(...routes.map((r) => r.health.ms)) : 0;
-  const summary = `${on.length ? `${on.join(", ")}. ` : ""}Lewat ${providers.join(", ")}${
-    providers.length > 1 ? ` (${providers.length} jalur)` : ""}${fastest ? `, tercepat ${(fastest / 1000).toFixed(1)} dtk` : ""}.`;
+// hero telemetry: capabilities on the left, speed per route and context on the right, as tiles that fill the card
+function heroDetail(g) {
+  const on = Object.keys(CAPS).filter((k) => g.caps.includes(k));
+  const routes = [...g.routes.filter((r) => r.health?.ok)].sort((a, b) => a.health.ms - b.health.ms);
+  const caps = on.length ? `<ul class="pills">${on.map((k) => `<li>${CAPS[k].icon}${CAPS[k].label}</li>`).join("")}</ul>`
+    : `<p class="tile-empty">Belum ada data kemampuan</p>`;
   // latency per route on a shared scale, fastest first; 10 s fills the track
-  const lat = routes.length ? `<ul class="lat" aria-label="Latensi per jalur">${[...routes].sort((a, b) => a.health.ms - b.health.ms)
-    .slice(0, 3).map((r) => `<li><span>${esc(r.provider_label)}</span><i class="${speedClass(r.health.ms)}"
-      style="--fill:${Math.max(6, Math.min(100, r.health.ms / 100))}%"></i><b class="health ok ${speedClass(r.health.ms)}">${
-      (r.health.ms / 1000).toFixed(1)} dtk</b></li>`).join("")}</ul>` : "";
-  return `<p class="summary">${esc(summary)}</p>
-    <div class="bars" title="Konteks ${fmtTokens(g.context)}, output maks ${fmtTokens(g.max_output)} (skala log)">
-      <div><span>Konteks</span><i style="--fill:${ctxPercent(g.context)}%"></i><b>${fmtTokens(g.context)}</b></div>
-      <div><span>Output</span><i style="--fill:${ctxPercent(g.max_output)}%"></i><b>${fmtTokens(g.max_output)}</b></div>
-    </div>${lat}`;
+  const speed = routes.length ? `<b class="big ${speedClass(routes[0].health.ms)}">${(routes[0].health.ms / 1000).toFixed(1)}<small> dtk</small></b>
+    <ul class="lat">${routes.slice(0, 3).map((r) => `<li title="${esc(r.provider_label)}: ${(r.health.ms / 1000).toFixed(1)} dtk">
+      <span>${esc(r.provider_label)}</span><i class="${speedClass(r.health.ms)}" style="--fill:${Math.max(6, Math.min(100, r.health.ms / 100))}%"></i></li>`).join("")}</ul>`
+    : `<div class="status">${healthBadge(g.health) || '<span class="tile-empty">Belum dicek</span>'}</div>`;
+  return `<div class="tiles">
+    <section class="tile t-caps"><h3>Kemampuan</h3>${caps}</section>
+    <section class="tile t-speed"><h3>Tercepat</h3>${speed}</section>
+    <section class="tile t-ctx" title="Skala log: 4K kosong, 2M penuh"><h3>Konteks</h3>
+      <div class="bars"><div><span>Input</span><i style="--fill:${ctxPercent(g.context)}%"></i><b>${fmtTokens(g.context)}</b></div>
+      <div><span>Output</span><i style="--fill:${ctxPercent(g.max_output)}%"></i><b>${fmtTokens(g.max_output)}</b></div></div></section>
+  </div>`;
 }
 
 function card(g, size = "compact") {
   const fav = g.routes.some((r) => state.favorites.includes(r.id)), picked = state.picked.includes(g.key);
   const best = bestRoute(g);
   const providers = [...new Set(g.routes.map((r) => r.provider_label))];
-  const via = providers.length === 1 ? `lewat ${providers[0]}` : `${providers.length} jalur`;
+  const via = providers.length === 1 ? `via ${providers[0]}` : `${providers.length} jalur`;
   const maker = vendorLabel(g);
   const name = `<span class="model" title="${esc(g.name)}">${esc(g.name)}</span>`;
   const star = g.chat ? `<button class="icon-btn fav" type="button" data-fav="${esc(g.key)}" aria-pressed="${fav}" title="Favorit, ikut di-pin di portal" aria-label="Favoritkan ${esc(g.name)}">${STAR}</button>` : "";
@@ -107,19 +108,23 @@ function card(g, size = "compact") {
       ${vendorMark(g)}
       <div class="card-title">
         ${g.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(best.id)}${state.mode === "sensitive" ? "&mode=sensitive" : ""}">${name}</a>` : name}
-        <span class="maker" title="Lewat ${esc(providers.join(", "))}">${maker ? `${esc(maker)} ` : ""}<span>${esc(maker ? via : via.charAt(0).toUpperCase() + via.slice(1))}</span></span>
+        <span class="maker" title="Lewat ${esc(providers.join(", "))}">${maker ? `<span class="who">${esc(maker)}</span>` : ""}<span class="via">${esc(via)}</span></span>
       </div>
       <div class="card-actions">${gradeBadge(g.rating)}${star}</div>
     </header>`;
   const body = {
-    hero: `${heroDetail(g, providers)}<footer class="card-foot"><div class="status">${g.health?.ok
-      ? (g.sensitive ? '<span class="chip-sensitive">NDA</span>' : "") : status}<code class="model-id">${esc(best.id)}</code></div>${reveal}</footer>`,
+    hero: `${heroDetail(g)}<footer class="card-foot hero-foot">
+      <button class="model-id" type="button" data-copy="${esc(best.id)}" title="Klik untuk menyalin">${COPY}<span>${esc(best.id)}</span></button>
+      ${g.sensitive ? '<span class="chip-sensitive" title="Ada jalur yang kamu izinkan untuk data sensitif">NDA</span>' : ""}
+      <button class="icon-btn pick" type="button" data-pick="${esc(g.key)}" aria-pressed="${picked}" title="Pilih untuk dibandingkan" aria-label="Pilih ${esc(g.name)} untuk dibandingkan">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/>${picked ? '<path d="m8 12 3 3 5-6"/>' : ""}</svg></button>
+    </footer>`,
     tall: `${capList(g, true)}<footer class="card-foot stack"><div class="status">${status}</div>${ruler(g)}${reveal}</footer>`,
     wide: `<div class="wide-side">${capList(g, false)}<div class="status">${status}</div>${ruler(g)}</div>${reveal}`,
     compact: `<footer class="card-foot"><div class="status">${status}</div>${ruler(g)}${reveal}</footer>`,
   }[size];
   return `<article class="card b-${size}${g.chat ? "" : " dim"}${picked ? " picked" : ""}" style="--glow:${glowOf(g)}">
-    ${head}${body}</article>`;
+    ${vendorWatermark(g)}${head}${body}</article>`;
 }
 
 function section(title, gs, note) {

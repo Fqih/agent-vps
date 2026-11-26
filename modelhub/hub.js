@@ -85,12 +85,65 @@ function vendorOf(g) {
   return VENDOR_RULES.find(([, re]) => re.test(g.key))?.[0] || VENDOR_BY_FAMILY[g.family] || null;
 }
 
+// route provider marks, for models whose maker is unknown (OpenCode stealth models, Ollama Cloud, ...)
+const PROVIDER_LOGO = { oc: "opencode", ollama: "ollama", openrouter: "openrouter", gh: "githubcopilot", qd: "qoder",
+  cbai: "codebuddy", ag: "antigravity", gc: "geminicli", gcli: "geminicli", nvidia: "nvidia", kimi: "moonshot",
+  ds: "deepseek", xai: "xai", cc: "anthropic", cx: "openai", qwen: "qwen" };
+// two-stop brand gradients; anything not listed uses its logo colour, then ink
+const BRAND = { anthropic: ["#f4a582", "#d0603f"], deepseek: ["#6b9bff", "#2f5bff"], openai: ["#6ee7b7", "#10b981"],
+  google: ["#22d3ee", "#3b82f6"], geminicli: ["#22d3ee", "#3b82f6"], qwen: ["#a78bfa", "#615ced"],
+  minimax: ["#ff7a8a", "#e5345b"], meta: ["#4f9bff", "#0866ff"], zhipu: ["#7c9bff", "#3a5bd9"],
+  moonshot: ["#c4ccd6", "#7d8794"], xai: ["#d4d9df", "#8a939d"], opencode: ["#22d3ee", "#10b981"],
+  router: ["#818cf8", "#a855f7"], nvidia: ["#9be15d", "#76b900"], microsoft: ["#38bdf8", "#0078d4"],
+  mistral: ["#ffb347", "#fa520f"], ollama: ["#d4d9df", "#8a939d"], openrouter: ["#a5b4fc", "#6467f2"],
+  githubcopilot: ["#c4b5fd", "#8b5cf6"], qoder: ["#5eead4", "#14b8a6"], codebuddy: ["#93c5fd", "#6366f1"],
+  antigravity: ["#7dd3fc", "#3b82f6"], xiaomi: ["#ffa04d", "#ff6900"], tencent: ["#5eb0ff", "#0052d9"],
+  alibaba: ["#ffa94d", "#ff6a00"] };
+
+// which mark a card shows: the maker when known, else the route provider, else our 9Router mark
+function logoKey(g) {
+  if (typeof LOGOS !== "object") return null;
+  if (g.family === "Combos / auto") return "router";
+  const v = vendorOf(g);
+  if (LOGOS[v]) return v;
+  const p = PROVIDER_LOGO[bestRoute(g)?.provider];
+  return LOGOS[p] ? p : "router";
+}
+
+function brandOf(key) {
+  return BRAND[key] || [LOGOS?.[key]?.color || "var(--ink)", LOGOS?.[key]?.color || "var(--ink)"];
+}
+
+// one hidden <svg> holds every gradient so each card can point at it by id
+function ensureGradients() {
+  if (document.getElementById("brand-grads") || typeof LOGOS !== "object") return;
+  const stops = Object.keys(LOGOS).map((k) => {
+    const [a, b] = brandOf(k);
+    return `<linearGradient id="lg-${k}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+  }).join("");
+  document.body.insertAdjacentHTML("afterbegin",
+    `<svg id="brand-grads" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${stops}</defs></svg>`);
+}
+
+function logoSvg(key, cls) {
+  const v = LOGOS[key];
+  // stroke-based marks (the 9Router mesh) need the gradient on stroke too
+  return `<svg class="${cls}" viewBox="0 0 24 24" fill="url(#lg-${key})" stroke="url(#lg-${key})" stroke-width="0"
+    fill-rule="${v.rule}" aria-hidden="true">${v.body.replaceAll('"currentColor"', `"url(#lg-${key})"`)}</svg>`;
+}
+
+// frameless emblem for the card head
 function vendorMark(g) {
-  const v = typeof LOGOS === "object" ? LOGOS[vendorOf(g)] : null;
-  if (!v && g.family === "Combos / auto") return `<span class="mark combo" title="Combo 9Router"><img src="/favicon.svg" alt=""></span>`;
-  if (!v) return `<span class="mark mono" aria-hidden="true">${esc(g.name.charAt(0))}</span>`;
-  return `<span class="mark" style="--brand:${v.color || "var(--ink)"}" title="${esc(v.label)}">`
-    + `<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="${v.rule}" aria-hidden="true">${v.body}</svg></span>`;
+  const key = logoKey(g);
+  if (!key) return "";
+  ensureGradients();
+  return `<span class="emblem" title="${esc(LOGOS[key].label)}">${logoSvg(key, "")}</span>`;
+}
+
+// the same mark, huge and faint, tucked into the card corner
+function vendorWatermark(g) {
+  const key = logoKey(g);
+  return key ? `<span class="wm" aria-hidden="true">${logoSvg(key, "")}</span>` : "";
 }
 
 function vendorLabel(g) {
@@ -104,15 +157,13 @@ function speedClass(ms) {
 }
 
 // spotlight tint per maker; unknown makers fall back to their logo colour, then the accent
-const GLOW = { anthropic: "#f59e0b", deepseek: "#4d6bfe", openai: "#10b981", google: "#4285f4", xai: "#9aa4b1" };
 function glowOf(g) {
-  if (g.family === "Combos / auto") return "#a855f7";
-  const v = vendorOf(g);
-  return GLOW[v] || (typeof LOGOS === "object" && LOGOS[v]?.color) || "var(--accent)";
+  const key = logoKey(g);
+  return key ? brandOf(key)[1] : "var(--accent)";
 }
 
-// bento size for one card: the best-rated models of a section get the 2x2 hero, multimodal models with
-// several routes stand tall, sub-second models lie wide, the rest stay compact
+// bento size for one card: flagships get the 2x2 hero, multimodal models with several routes stand tall,
+// sub-second models lie wide, the rest stay compact
 function bentoSpan(g, heroes) {
   if (!g.chat) return "compact";
   if (heroes.has(g.key)) return "hero";
@@ -121,10 +172,18 @@ function bentoSpan(g, heroes) {
   return "compact";
 }
 
-// heroes per section: top 2 rated chat models in sections of 5+, the top one in sections of 2-4
+// a flagship is an S/A-tier model from a major lab reached directly, not a combo or an anonymous stealth model
+const FLAGSHIP_VENDORS = new Set(["anthropic", "openai", "google", "deepseek", "qwen", "xai", "moonshot", "zhipu",
+  "minimax", "meta", "mistral"]);
+function isFlagship(g) {
+  return g.chat && FLAGSHIP_VENDORS.has(vendorOf(g)) && ["S", "A"].includes(g.rating?.tier)
+    && g.family !== "Combos / auto" && g.routes.some((r) => r.provider !== "combo");
+}
+
+// heroes per section: the top 2 flagships in sections of 5+, the top one in sections of 2-4
 function pickHeroes(gs) {
   const n = gs.length >= 5 ? 2 : gs.length >= 2 ? 1 : 0;
-  return new Set(gs.filter((g) => g.chat && g.rating).sort((a, b) => (b.rating.share ?? 0) - (a.rating.share ?? 0))
+  return new Set(gs.filter(isFlagship).sort((a, b) => (b.rating.share ?? 0) - (a.rating.share ?? 0))
     .slice(0, n).map((g) => g.key));
 }
 

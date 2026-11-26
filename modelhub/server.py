@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from digest import load_env, model_config
-from modelhub import keys, owui, rank, store
+from modelhub import arka, keys, owui, rank, store
 from modelhub.guard import find_secrets
 
 log = logging.getLogger("modelhub")
@@ -88,11 +88,11 @@ def describe(raw: dict) -> dict:
     }
 
 
-def router(cfg: dict, path: str, body: dict | None = None, timeout: int = 30):
+def router(cfg: dict, path: str, body: dict | None = None, timeout: int = 30, key: str | None = None):
     url = cfg.get("base_url", "http://127.0.0.1:20128/v1").rstrip("/") + path
     return urllib.request.urlopen(urllib.request.Request(
         url, data=json.dumps(body).encode() if body is not None else None,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {cfg.get('api_key', '')}"}),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key or cfg.get('api_key', '')}"}),
         timeout=timeout)
 
 
@@ -209,6 +209,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, (HERE / name).read_bytes(), kind)
         if path == "/api/keys":
             return self.keys_get() if self.host_ok() else self.send_json(403, {"error": "host tidak diizinkan"})
+        if path == "/v1/models":
+            if not self.bearer():
+                return self.openai_error(401, "butuh Authorization: Bearer <9Router key>")
+            try:
+                models = arka.model_list(catalog(self.server.cfg), store.load("favorites.json", []))
+            except OSError as err:
+                return self.openai_error(502, f"9Router tidak bisa dihubungi: {err}")
+            return self.send_json(200, {"object": "list", "data": models})
         if path == "/api/models":
             try:
                 return self.send_json(200, self.models_payload())
@@ -218,6 +226,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/v1/chat/completions":  # bearer-key API, so no Host check (no cookies to ride on)
+            return self.arka_chat()
         if self.path not in ("/api/chat", "/api/favorites", "/api/keys", "/api/recheck"):
             return self.send_json(404, {"error": "not found"})
         if not self.host_ok():
@@ -261,6 +271,55 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 log.info("client closed the stream")
 
+
+    def bearer(self) -> str:
+        auth = self.headers.get("Authorization") or ""
+        return auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+
+    def openai_error(self, status: int, message: str) -> None:
+        self.send_json(status, {"error": {"message": message, "type": "arka_error"}})
+
+    def arka_chat(self) -> None:
+        key = self.bearer()
+        if not key:
+            return self.openai_error(401, "butuh Authorization: Bearer <9Router key>")
+        try:
+            body = self.read_json()
+            found = arka.targets(body.get("model"), catalog(self.server.cfg))
+            safe = arka.safe_targets(found, body.get("messages") or [])
+            requests = [arka.prepare(body, model) for model in safe]
+        except (PermissionError, OverflowError, ValueError, AttributeError) as err:
+            return self.openai_error(400, str(err))
+        except OSError as err:
+            return self.openai_error(502, f"9Router tidak bisa dihubungi: {err}")
+        if not requests:
+            return self.openai_error(422, "prompt berisi data rahasia; tidak ada model aman di daftar ARKA_MODELS")
+        errors = []
+        for request in requests:  # first model that answers wins; a rejected key ends the walk
+            try:
+                upstream = router(self.server.cfg, "/chat/completions", request, timeout=TIMEOUT, key=key)
+                break
+            except urllib.error.HTTPError as err:
+                if err.code == 401:
+                    return self.openai_error(401, "9Router menolak API key")
+                errors.append(f"{request['model']}: {err.code}")
+            except OSError as err:
+                errors.append(f"{request['model']}: {err}")
+        else:
+            return self.openai_error(502, "semua model gagal (" + "; ".join(errors) + ")")
+        with upstream:
+            if not request.get("stream"):
+                return self.send(200, upstream.read())
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                for line in upstream:
+                    self.wfile.write(line)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                log.info("client closed the stream")
 
     def save_favorites(self, body) -> None:
         known = {m["id"] for m in catalog(self.server.cfg)}

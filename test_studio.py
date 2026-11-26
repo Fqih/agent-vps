@@ -35,6 +35,22 @@ class ImageRequest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ditolak"):
             studio.first_image({"data": [{"b64_json": "", "revised_prompt": "ditolak"}]})
 
+    def test_router_error_explains_account_verification(self):
+        detail = json.dumps({"error": {"message": "[antigravity/gemini-3.1-flash-image] [403]: "
+                                       '{"error": {"status": "PERMISSION_DENIED", "reason": "VALIDATION_REQUIRED"}}'}})
+        text = studio.router_error("ag/gemini-3.1-flash-image", 403, detail)
+        self.assertIn("verifikasi", text)
+        self.assertIn("9Router", text)
+        self.assertNotIn("PERMISSION_DENIED", text)
+
+    def test_router_error_explains_quota(self):
+        self.assertIn("Kuota", studio.router_error("cx/gpt-image-2", 429, '{"error": {"message": "rate limited"}}'))
+
+    def test_router_error_keeps_short_message(self):
+        self.assertEqual(studio.router_error("cx/gpt-image-2", 400, '{"error": {"message": "bad size"}}'),
+                         "9Router 400: bad size")
+        self.assertEqual(studio.router_error("cx/gpt-image-2", 500, "x" * 900), "9Router 500: " + "x" * 300)
+
 
 class Route(unittest.TestCase):
     def setUp(self):

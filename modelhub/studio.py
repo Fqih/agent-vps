@@ -4,6 +4,7 @@ images and does no pixel work.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -49,3 +50,19 @@ def first_image(response: dict) -> str:
             return item["url"]
     note = next((i.get("revised_prompt") for i in response.get("data") or [] if i.get("revised_prompt")), "")
     raise ValueError("model tidak mengembalikan gambar" + (f": {note[:200]}" if note else ""))
+
+
+def router_error(model: str, code: int, detail: str) -> str:
+    """Turn a 9Router failure into a short message the studio can show as is."""
+    other = next((m for m in MODELS if m != model), "")
+    hint = f" Pakai model lain dulu ({other})." if other else ""
+    if "VALIDATION_REQUIRED" in detail or "Verify your account" in detail:
+        return ("Akun penyedia untuk model ini minta verifikasi ulang. Buka dashboard 9Router, "
+                "login ulang akun itu, lalu coba lagi." + hint)
+    if code == 429:
+        return "Kuota model ini sedang habis atau dibatasi. Tunggu sebentar lalu coba lagi." + hint
+    try:
+        message = json.loads(detail)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        message = detail
+    return f"9Router {code}: {str(message)[:300]}"

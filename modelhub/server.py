@@ -300,8 +300,9 @@ class Handler(BaseHTTPRequestHandler):
             with router(self.server.cfg, "/images/generations", request, timeout=TIMEOUT) as resp:
                 image = studio.first_image(json.loads(resp.read()))
         except urllib.error.HTTPError as err:
-            detail = err.read().decode("utf-8", "replace")[:500]
-            return self.send_json(502, {"error": f"9Router {err.code}: {detail}"})
+            detail = err.read().decode("utf-8", "replace")
+            log.warning("studio %s failed: %s %s", request["model"], err.code, detail[:2000])
+            return self.send_json(502, {"error": studio.router_error(request["model"], err.code, detail)})
         except OSError as err:
             return self.send_json(502, {"error": f"9Router tidak bisa dihubungi: {err}"})
         except ValueError as err:

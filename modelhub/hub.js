@@ -49,7 +49,7 @@ function failReason(h) {
 
 function healthBadge(h) {
   if (!h) return "";
-  if (h.ok) return `<span class="health ok" title="Lolos health check">${(h.ms / 1000).toFixed(1)} dtk</span>`;
+  if (h.ok) return `<span class="health ok ${speedClass(h.ms)}" title="Lolos health check">${(h.ms / 1000).toFixed(1)} dtk</span>`;
   const why = failReason(h);
   return `<span class="health ${why.cls}" title="${esc(h.error || "gagal cek harian")}">${why.label}</span>`;
 }
@@ -98,7 +98,37 @@ function vendorLabel(g) {
   return known || (g.family === "Combos / auto" ? "Combo 9Router" : "");
 }
 
-// the tier as a report-card grade; a dashed ring marks scores from our own Arka eval
+// latency colour: under 2 s fast, up to 5 s steady, slower than that slow
+function speedClass(ms) {
+  return ms < 2000 ? "fast" : ms <= 5000 ? "steady" : "slow";
+}
+
+// spotlight tint per maker; unknown makers fall back to their logo colour, then the accent
+const GLOW = { anthropic: "#f59e0b", deepseek: "#4d6bfe", openai: "#10b981", google: "#4285f4", xai: "#9aa4b1" };
+function glowOf(g) {
+  if (g.family === "Combos / auto") return "#a855f7";
+  const v = vendorOf(g);
+  return GLOW[v] || (typeof LOGOS === "object" && LOGOS[v]?.color) || "var(--accent)";
+}
+
+// bento size for one card: the best-rated models of a section get the 2x2 hero, multimodal models with
+// several routes stand tall, sub-second models lie wide, the rest stay compact
+function bentoSpan(g, heroes) {
+  if (!g.chat) return "compact";
+  if (heroes.has(g.key)) return "hero";
+  if (g.routes.length > 1 && (g.caps.includes("vision") || g.caps.includes("audioInput"))) return "tall";
+  if (g.health?.ok && g.health.ms < 1000) return "wide";
+  return "compact";
+}
+
+// heroes per section: top 2 rated chat models in sections of 5+, the top one in sections of 2-4
+function pickHeroes(gs) {
+  const n = gs.length >= 5 ? 2 : gs.length >= 2 ? 1 : 0;
+  return new Set(gs.filter((g) => g.chat && g.rating).sort((a, b) => (b.rating.share ?? 0) - (a.rating.share ?? 0))
+    .slice(0, n).map((g) => g.key));
+}
+
+// the tier as a pill; a dashed border marks scores from our own Arka eval
 function gradeBadge(rating) {
   if (!rating) return `<span class="grade none" title="Belum dinilai"><b>?</b></span>`;
   const arka = rating.source === "arka";
@@ -106,7 +136,7 @@ function gradeBadge(rating) {
     ? `Arka eval: ${rating.correct}/${rating.total} soal benar${rating.failed?.length ? `; salah: ${rating.failed.join(", ")}` : ""}`
     : `Artificial Analysis Intelligence Index ${rating.score} (${rating.name})${rating.approx ? ", perkiraan dari model dasar" : ""}`;
   const small = arka ? `${rating.correct}/${rating.total}` : `${rating.approx ? "≈" : ""}${rating.score.toFixed(1)}`;
-  return `<span class="grade tier-${rating.tier}${arka ? " self" : ""}" title="${esc(title)}"><b>${rating.tier}</b><small>${small}</small></span>`;
+  return `<span class="grade tier-${rating.tier}${arka ? " self" : ""}" title="${esc(title)}"><b>${rating.tier}</b> <small>${small}</small></span>`;
 }
 
 function getMode() {

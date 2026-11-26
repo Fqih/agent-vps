@@ -53,47 +53,79 @@ const board = $("board"), rail = $("rail");
 
 function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-"); }
 
-function card(g) {
-  const caps = Object.keys(CAPS).map((k) => {
-    const on = g.caps.includes(k);
-    return `<span class="${on ? "on" : ""}" title="${CAPS[k].label}${on ? "" : " (tidak)"}">${CAPS[k].icon}</span>`;
-  }).join("");
+const COPY = svg('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>');
+
+function capList(g, labelled) {
+  const on = Object.keys(CAPS).filter((k) => g.caps.includes(k));
+  if (labelled) return on.length
+    ? `<ul class="cap-list">${on.map((k) => `<li>${CAPS[k].icon}${CAPS[k].label}</li>`).join("")}</ul>` : "";
+  return `<div class="caps" aria-label="Kemampuan: ${esc(on.map((k) => CAPS[k].label).join(", ") || "tidak ada data")}">${
+    Object.keys(CAPS).map((k) => `<span class="${g.caps.includes(k) ? "on" : ""}" title="${CAPS[k].label}${
+      g.caps.includes(k) ? "" : " (tidak)"}">${CAPS[k].icon}</span>`).join("")}</div>`;
+}
+
+function ruler(g) {
+  return `<div class="ruler" title="Konteks ${fmtTokens(g.context)} token, output maks ${fmtTokens(g.max_output)}">
+    <div class="ruler-track"><div class="ruler-fill" style="--fill:${ctxPercent(g.context)}%"></div></div>
+    <div class="ruler-row"><span>${fmtTokens(g.context)} konteks</span><span>${fmtTokens(g.max_output)} output</span></div></div>`;
+}
+
+// hero extras: one honest summary line, context vs output bars, and the latency of every checked route
+function heroDetail(g, providers) {
+  const on = Object.keys(CAPS).filter((k) => g.caps.includes(k)).map((k) => CAPS[k].label);
+  const routes = g.routes.filter((r) => r.health?.ok);
+  const fastest = routes.length ? Math.min(...routes.map((r) => r.health.ms)) : 0;
+  const summary = `${on.length ? `${on.join(", ")}. ` : ""}Lewat ${providers.join(", ")}${
+    providers.length > 1 ? ` (${providers.length} jalur)` : ""}${fastest ? `, tercepat ${(fastest / 1000).toFixed(1)} dtk` : ""}.`;
+  // latency per route on a shared scale, fastest first; 10 s fills the track
+  const lat = routes.length ? `<ul class="lat" aria-label="Latensi per jalur">${[...routes].sort((a, b) => a.health.ms - b.health.ms)
+    .slice(0, 3).map((r) => `<li><span>${esc(r.provider_label)}</span><i class="${speedClass(r.health.ms)}"
+      style="--fill:${Math.max(6, Math.min(100, r.health.ms / 100))}%"></i><b class="health ok ${speedClass(r.health.ms)}">${
+      (r.health.ms / 1000).toFixed(1)} dtk</b></li>`).join("")}</ul>` : "";
+  return `<p class="summary">${esc(summary)}</p>
+    <div class="bars" title="Konteks ${fmtTokens(g.context)}, output maks ${fmtTokens(g.max_output)} (skala log)">
+      <div><span>Konteks</span><i style="--fill:${ctxPercent(g.context)}%"></i><b>${fmtTokens(g.context)}</b></div>
+      <div><span>Output</span><i style="--fill:${ctxPercent(g.max_output)}%"></i><b>${fmtTokens(g.max_output)}</b></div>
+    </div>${lat}`;
+}
+
+function card(g, size = "compact") {
   const fav = g.routes.some((r) => state.favorites.includes(r.id)), picked = state.picked.includes(g.key);
   const best = bestRoute(g);
   const providers = [...new Set(g.routes.map((r) => r.provider_label))];
   const via = providers.length === 1 ? `lewat ${providers[0]}` : `${providers.length} jalur`;
-  const name = `<span class="model">${esc(g.name)}</span>`, maker = vendorLabel(g);
-  const tools = g.chat ? `<span class="card-tools">
+  const maker = vendorLabel(g);
+  const name = `<span class="model" title="${esc(g.name)}">${esc(g.name)}</span>`;
+  const star = g.chat ? `<button class="icon-btn fav" type="button" data-fav="${esc(g.key)}" aria-pressed="${fav}" title="Favorit, ikut di-pin di portal" aria-label="Favoritkan ${esc(g.name)}">${STAR}</button>` : "";
+  const reveal = g.chat ? `<span class="reveal">
+      <button class="icon-btn" type="button" data-copy="${esc(best.id)}" title="Salin model ID ${esc(best.id)}" aria-label="Salin model ID ${esc(best.id)}">${COPY}</button>
       <button class="icon-btn pick" type="button" data-pick="${esc(g.key)}" aria-pressed="${picked}" title="Pilih untuk dibandingkan" aria-label="Pilih ${esc(g.name)} untuk dibandingkan">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/>${picked ? '<path d="m8 12 3 3 5-6"/>' : ""}</svg></button>
-      <button class="icon-btn fav" type="button" data-fav="${esc(g.key)}" aria-pressed="${fav}" title="Favorit, ikut di-pin di portal" aria-label="Favoritkan ${esc(g.name)}">${STAR}</button>
-    </span>` : `<span class="card-tools kind">bukan chat</span>`;
-  return `<article class="card${g.chat ? "" : " dim"}${picked ? " picked" : ""}">
-    <header class="card-head">
+    </span>` : `<span class="kind">bukan chat</span>`;
+  const status = `${g.sensitive ? '<span class="chip-sensitive" title="Ada jalur yang kamu izinkan untuk data sensitif">NDA</span>' : ""}${healthBadge(g.health)}`;
+  const head = `<header class="card-head">
       ${vendorMark(g)}
       <div class="card-title">
         ${g.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(best.id)}${state.mode === "sensitive" ? "&mode=sensitive" : ""}">${name}</a>` : name}
-        <span class="maker">${maker ? `${esc(maker)} ` : ""}<span title="Lewat ${esc(providers.join(", "))}">${esc(maker ? via : via.charAt(0).toUpperCase() + via.slice(1))}</span></span>
+        <span class="maker" title="Lewat ${esc(providers.join(", "))}">${maker ? `${esc(maker)} ` : ""}<span>${esc(maker ? via : via.charAt(0).toUpperCase() + via.slice(1))}</span></span>
       </div>
-      ${gradeBadge(g.rating)}
-    </header>
-    <div class="card-mid">
-      <div class="caps" aria-label="Kemampuan: ${esc(g.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}</div>
-      ${g.sensitive ? '<span class="chip-sensitive" title="Ada jalur yang kamu izinkan untuk data sensitif">NDA</span>' : ""}${healthBadge(g.health)}
-    </div>
-    <footer class="card-foot">
-      <div class="ruler" title="Konteks ${fmtTokens(g.context)} token, output maks ${fmtTokens(g.max_output)}">
-        <div class="ruler-track"><div class="ruler-fill" style="width:${ctxPercent(g.context)}%"></div></div>
-        <div class="ruler-row"><span>${fmtTokens(g.context)} konteks</span><span>${fmtTokens(g.max_output)} output</span></div>
-      </div>
-      ${tools}
-    </footer>
-  </article>`;
+      <div class="card-actions">${gradeBadge(g.rating)}${star}</div>
+    </header>`;
+  const body = {
+    hero: `${heroDetail(g, providers)}<footer class="card-foot"><div class="status">${g.health?.ok
+      ? (g.sensitive ? '<span class="chip-sensitive">NDA</span>' : "") : status}<code class="model-id">${esc(best.id)}</code></div>${reveal}</footer>`,
+    tall: `${capList(g, true)}<footer class="card-foot stack"><div class="status">${status}</div>${ruler(g)}${reveal}</footer>`,
+    wide: `<div class="wide-side">${capList(g, false)}<div class="status">${status}</div>${ruler(g)}</div>${reveal}`,
+    compact: `<footer class="card-foot"><div class="status">${status}</div>${ruler(g)}${reveal}</footer>`,
+  }[size];
+  return `<article class="card b-${size}${g.chat ? "" : " dim"}${picked ? " picked" : ""}" style="--glow:${glowOf(g)}">
+    ${head}${body}</article>`;
 }
 
 function section(title, gs, note) {
+  const heroes = pickHeroes(gs);
   return `<section class="family" id="${slug(title)}"><h2>${esc(title)}</h2><p>${note}</p>
-    <div class="grid">${gs.map(card).join("")}</div></section>`;
+    <div class="grid">${gs.map((g) => card(g, bentoSpan(g, heroes))).join("")}</div></section>`;
 }
 
 function render() {
@@ -130,7 +162,7 @@ function render() {
       <summary><h2>Downtime</h2><span>${down.length} model</span></summary>
       <p>Model ini gagal di cek terakhir. <b>Kuota habis</b> biasanya pulih sendiri dalam beberapa jam, <b>Perlu login</b> berarti
         login provider di 9Router kedaluwarsa. Arahkan kursor ke label untuk melihat pesan aslinya. Model kembali ke daftar utama setelah lolos cek berikutnya.</p>
-      <div class="grid">${down.sort(byScore).map(card).join("")}</div></details>` : "")
+      <div class="grid">${down.sort(byScore).map((g) => card(g)).join("")}</div></details>` : "")
     + (state.aa?.fetched_at ? `<p class="credit">${AA_CREDIT(state.aa)}</p>` : "");
   renderTray();
 }
@@ -204,6 +236,8 @@ async function saveFavorites(ids) {
 board.addEventListener("click", (e) => {
   const recheck = e.target.closest("[data-recheck]");
   if (recheck) return startRecheck(recheck.dataset.recheck);
+  const copy = e.target.closest("[data-copy]");
+  if (copy) return copyId(copy);
   const fav = e.target.closest("[data-fav]"), pick = e.target.closest("[data-pick]");
   if (fav) {
     const g = state.byKey.get(fav.dataset.fav), ids = g.routes.map((r) => r.id);
@@ -217,6 +251,31 @@ board.addEventListener("click", (e) => {
     render();
   }
 });
+// clipboard API needs a secure context; the hub is plain http on the tailnet, so fall back to execCommand
+async function copyId(btn) {
+  const id = btn.dataset.copy;
+  try { await navigator.clipboard.writeText(id); } catch {
+    const t = Object.assign(document.createElement("textarea"), { value: id });
+    document.body.append(t); t.select(); document.execCommand("copy"); t.remove();
+  }
+  btn.classList.add("done");
+  btn.title = `Tersalin: ${id}`;
+  setTimeout(() => btn.classList.remove("done"), 1200);
+}
+
+// spotlight follows the cursor: one listener for the whole board, at most one style write per frame
+let spot = null;
+board.addEventListener("pointermove", (e) => {
+  const el = e.target.closest(".card");
+  if (!el || e.pointerType !== "mouse") return;
+  if (spot) cancelAnimationFrame(spot);
+  spot = requestAnimationFrame(() => {
+    const r = el.getBoundingClientRect();
+    el.style.setProperty("--mouse-x", `${e.clientX - r.left}px`);
+    el.style.setProperty("--mouse-y", `${e.clientY - r.top}px`);
+  });
+});
+
 function alertTray() { $("tray-note").hidden = false; setTimeout(() => { $("tray-note").hidden = true; }, 2500); }
 $("clear-pick").addEventListener("click", () => { state.picked = []; render(); });
 

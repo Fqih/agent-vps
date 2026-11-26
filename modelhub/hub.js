@@ -65,10 +65,15 @@ const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6
 const TIER_ORDER = ["S", "A", "B", "C", "D", "?"];
 const TIER_LABEL = { S: "Tier S", A: "Tier A", B: "Tier B", C: "Tier C", D: "Tier D", "?": "Belum dinilai" };
 
-function scoreBadge(aa) {
-  if (!aa) return "";
-  const title = `Artificial Analysis Intelligence Index: ${aa.score} (${aa.name})${aa.approx ? ", perkiraan dari model dasar" : ""}`;
-  return `<span class="score tier-${aa.tier}" title="${esc(title)}"><b>${aa.tier}</b>${aa.approx ? "≈" : ""}${aa.score.toFixed(1)}</span>`;
+function scoreBadge(rating) {
+  if (!rating) return "";
+  if (rating.source === "arka") {
+    const failed = rating.failed?.length ? `; salah: ${rating.failed.join(", ")}` : "";
+    const title = `Arka eval (dinilai sendiri, bukan Artificial Analysis): ${rating.correct}/${rating.total} soal benar${failed}`;
+    return `<span class="score arka tier-${rating.tier}" title="${esc(title)}"><b>${rating.tier}</b>${rating.correct}/${rating.total}<i>Arka</i></span>`;
+  }
+  const title = `Artificial Analysis Intelligence Index: ${rating.score} (${rating.name})${rating.approx ? ", perkiraan dari model dasar" : ""}`;
+  return `<span class="score tier-${rating.tier}" title="${esc(title)}"><b>${rating.tier}</b>${rating.approx ? "≈" : ""}${rating.score.toFixed(1)}</span>`;
 }
 
 function getMode() {
@@ -81,6 +86,7 @@ function setMode(mode) {
 
 const AA_CREDIT = (meta) => meta?.fetched_at
   ? `Skor kecerdasan dari <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> Intelligence Index v${esc(meta.version)}, diperbarui ${new Date(meta.fetched_at * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}. Tanda ≈ berarti skor model dasarnya.`
+    + (meta.arka_items ? ` Model yang tidak dinilai AA diuji sendiri lewat <b>Arka eval</b> (${meta.arka_items} soal: matematika, logika, tracing kode, format, terjemahan); tier-nya relatif ke skor Arka terbaik, jadi tidak bisa dibandingkan langsung dengan angka AA.` : "")
   : "";
 
 // One card per model name: the same model reached through several providers ("jalur") is grouped,
@@ -115,10 +121,13 @@ function groupModels(models) {
   }
   return [...map].map(([key, routes]) => {
     const aa = routes.find((r) => r.aa && !r.aa.approx)?.aa || routes.find((r) => r.aa)?.aa || null;
+    const arka = routes.filter((r) => r.arka).sort((a, b) => b.arka.share - a.arka.share)[0]?.arka;
+    // AA wins when it knows the model; otherwise our own eval (tiered on its own scale)
+    const rating = aa || (arka ? { ...arka, source: "arka" } : null);
     const ok = routes.filter((r) => r.health?.ok);
     const max = (f) => Math.max(0, ...routes.map((r) => r[f] || 0)) || null;
     return {
-      key, name: displayName(key, aa), routes, aa, family: routes[0].family,
+      key, name: displayName(key, aa), routes, aa, rating, family: routes[0].family,
       chat: routes.some((r) => r.chat), sensitive: routes.some((r) => r.sensitive),
       caps: [...new Set(routes.flatMap((r) => r.caps))], context: max("context"), max_output: max("max_output"),
       health: ok.length ? { ok: true, ms: Math.min(...ok.map((r) => r.health.ms)) } : routes.find((r) => r.health)?.health || null,

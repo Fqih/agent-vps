@@ -85,6 +85,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .score b { font-size: 12px; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 5px; color: #fff; }
 .tier-S b { background: #c2410c; } .tier-A b { background: #b7791f; } .tier-B b { background: #2b59c3; }
 .tier-C b { background: #4b6a88; } .tier-D b { background: #6b7280; }
+.score.arka i { font-style: normal; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .modes { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--panel); }
 .modes button { border: 0; background: none; padding: 6px 12px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .modes button[aria-pressed=true] { background: var(--ink); color: var(--bg); font-weight: 600; }

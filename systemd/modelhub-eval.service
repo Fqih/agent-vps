@@ -1,0 +1,11 @@
+[Unit]
+Description=Model hub: Arka eval of models without an Artificial Analysis score
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=agent
+WorkingDirectory=/home/agent/hermes_automation
+EnvironmentFile=-/home/agent/.config/modelhub.env
+ExecStart=/usr/bin/python3 -m modelhub.evals
+MemoryMax=100M

@@ -16,6 +16,7 @@ import time
 import urllib.request
 
 from modelhub import store
+from modelhub.evalset import ITEMS
 
 log = logging.getLogger("modelhub.rank")
 
@@ -82,16 +83,22 @@ def tier(score: float | None, best: float) -> str:
 
 
 def annotate(models: list) -> tuple:
-    """Add an `aa` field ({score, slug, name, approx, tier}) to each model. Returns (models, meta)."""
+    """Add `aa` ({score, slug, name, approx, tier, share}) and `arka` ({score, correct, total, at, tier, share})
+    to each model. Each source is tiered against its own best score; `share` (score / best) lets the UI
+    sort a mixed list without comparing the two scales. Returns (models, meta)."""
     data = store.load("aa.json", {})
     scores, manual = data.get("scores", {}), store.load("aa-map.json", {})
+    evals = store.load("arka-eval.json", {})
     matched = {m["id"]: match(m["id"], scores, manual) for m in models}
     best = max((a["score"] for a in matched.values() if a), default=0)
-    out = []
-    for m in models:
-        aa = matched[m["id"]]
-        out.append(dict(m, aa=dict(aa, tier=tier(aa["score"], best)) if aa else None))
-    return out, {"fetched_at": data.get("fetched_at"), "version": data.get("version")}
+    best_arka = max((evals[m["id"]]["score"] for m in models if m["id"] in evals), default=0)
+
+    def rated(entry, top):
+        return dict(entry, tier=tier(entry["score"], top), share=round(entry["score"] / top, 3) if top else 0)
+
+    out = [dict(m, aa=rated(matched[m["id"]], best) if matched[m["id"]] else None,
+                arka=rated(evals[m["id"]], best_arka) if m["id"] in evals else None) for m in models]
+    return out, {"fetched_at": data.get("fetched_at"), "version": data.get("version"), "arka_items": len(ITEMS)}
 
 
 def main() -> int:

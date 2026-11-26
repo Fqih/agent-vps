@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly Arka eval of unscored models
+
+[Timer]
+OnCalendar=Sun *-*-* 02:00:00
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

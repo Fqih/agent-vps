@@ -71,7 +71,7 @@ function card(g) {
   return `<article class="card${g.chat ? "" : " dim"}${picked ? " picked" : ""}" style="--prov:${provColor(best.provider)}">
     <div class="card-top"><span class="dots">${dots}</span><span class="prov" title="Lewat ${esc(providers.join(", "))}">${esc(via)}</span>${g.sensitive ? '<span class="chip-sensitive" title="Ada jalur yang kamu izinkan untuk data sensitif">NDA</span>' : ""}${healthBadge(g.health)}${tools}</div>
     ${g.chat ? `<a class="card-link" href="/try?model=${encodeURIComponent(best.id)}${state.mode === "sensitive" ? "&mode=sensitive" : ""}">${name}</a>` : name}
-    <div class="caps" aria-label="Kemampuan: ${esc(g.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}${scoreBadge(g.aa)}</div>
+    <div class="caps" aria-label="Kemampuan: ${esc(g.caps.map((k) => CAPS[k]?.label || k).join(", ") || "tidak ada data")}">${caps}${scoreBadge(g.rating)}</div>
     <div class="ruler">
       <div class="ruler-track"><div class="ruler-fill" style="width:${ctxPercent(g.context)}%"></div></div>
       <div class="ruler-row"><span>Konteks ${fmtTokens(g.context)}</span><span>Output ${fmtTokens(g.max_output)}</span></div>
@@ -97,10 +97,10 @@ function render() {
   const down = shown.filter(isDown);
   const live = shown.filter((g) => !isDown(g));
   const byName = (a, b) => a.name.localeCompare(b.name);
-  const byScore = (a, b) => (b.aa?.score ?? -1) - (a.aa?.score ?? -1) || byName(a, b);
+  const byScore = (a, b) => (b.rating?.share ?? -1) - (a.rating?.share ?? -1) || byName(a, b);
   const favs = live.filter((g) => g.routes.some((r) => state.favorites.includes(r.id))).sort(byScore);
   const groups = state.group === "tier"
-    ? TIER_ORDER.map((t) => [TIER_LABEL[t], live.filter((g) => (g.aa?.tier || "?") === t).sort(byScore)])
+    ? TIER_ORDER.map((t) => [TIER_LABEL[t], live.filter((g) => (g.rating?.tier || "?") === t).sort(byScore)])
     : FAMILY_ORDER.map((f) => [f, live.filter((g) => g.family === f).sort(byName)]);
   const sections = [...(favs.length ? [["Favorit", favs]] : []), ...groups.filter(([, gs]) => gs.length)];
   const notice = state.mode === "sensitive" ? `<p class="notice">Mode sensitif: hanya jalur yang kamu izinkan

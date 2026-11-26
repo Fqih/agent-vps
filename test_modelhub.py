@@ -5,6 +5,7 @@ import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from unittest import mock
 
@@ -177,6 +178,31 @@ class Validate(unittest.TestCase):
         self.assertEqual(ctx.exception.kinds, ["password"])
         self.assertTrue(self.ok(messages=secret, allow_secrets=True)["stream"])
         self.assertTrue(self.ok(model="cc/claude-sonnet-5", messages=secret)["stream"])
+
+    def test_reasoning_effort_only_when_the_model_lists_it(self):
+        self.assertEqual(self.ok(reasoning_effort="low")["reasoning_effort"], "low")
+        self.assertNotIn("reasoning_effort", self.ok(reasoning_effort="max"))
+        self.assertNotIn("reasoning_effort", self.ok(model="cc/claude-sonnet-5", reasoning_effort="low"))
+
+    def test_open_chat_retries_without_rejected_temperature(self):
+        sent = []
+
+        def router(cfg, path, body=None, timeout=30, key=None):
+            sent.append(dict(body))
+            if "temperature" in body:
+                raise urllib.error.HTTPError("u", 400, "bad", {}, BytesIO(b"'temperature' is not supported"))
+            return "stream"
+
+        with mock.patch.object(server, "router", router):
+            self.assertEqual(server.open_chat({}, {"model": "m", "temperature": 0.7}), "stream")
+        self.assertEqual(sent, [{"model": "m", "temperature": 0.7}, {"model": "m"}])
+
+        def down(cfg, path, body=None, timeout=30, key=None):
+            raise urllib.error.HTTPError("u", 503, "x", {}, BytesIO(b"overloaded"))
+
+        with mock.patch.object(server, "router", down), self.assertRaises(urllib.error.HTTPError) as ctx:
+            server.open_chat({}, {"model": "m", "temperature": 0.7})
+        self.assertEqual(ctx.exception.msg, "overloaded")
 
     def test_rejects_bad_input(self):
         for body in ({"model": "nope"}, {"model": "openai/gpt-4o-transcribe"}, {"messages": []},

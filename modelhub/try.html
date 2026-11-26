@@ -6,9 +6,11 @@
 <title>Sandbox · Arka Hub</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/hub.css">
+<link rel="stylesheet" href="/try.css">
 <script src="/hub.js"></script>
+<script src="/logos.js"></script>
 </head>
-<body>
+<body class="sandbox">
 <header class="bar">
   <div class="bar-inner">
     <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26">Arka Hub<span>Sandbox</span></a>
@@ -16,253 +18,85 @@
   </div>
 </header>
 
-<div class="try">
-  <aside class="settings">
+<div class="bench">
+  <aside class="inspector" aria-label="Pengaturan">
     <div class="modes" role="group" aria-label="Mode data">
       <button type="button" data-mode="public" aria-pressed="true">Publik</button>
       <button type="button" data-mode="sensitive" aria-pressed="false">Sensitif (NDA)</button>
     </div>
-    <label class="field">Model
-      <select id="model"></select>
-    </label>
-    <label class="field">Jalur <span class="hint">provider yang dipakai untuk model ini</span>
-      <select id="route"></select>
-    </label>
-    <h1 id="title">Memuat…</h1>
-    <dl class="facts" id="facts"></dl>
-    <label class="field">System prompt <span class="hint">opsional</span>
-      <textarea id="system" placeholder="Kamu asisten yang menjawab singkat."></textarea>
-    </label>
-    <div class="row2">
-      <label class="field">Temperature
-        <input id="temp" type="number" min="0" max="2" step="0.1" value="0.7">
-      </label>
-      <label class="field">Max token
-        <input id="maxtok" type="number" min="1" max="8192" step="1" value="1024">
-      </label>
+
+    <div class="picker" id="picker">
+      <span class="label" id="picker-label">Model</span>
+      <button class="trigger" id="picker-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="picker-label picker-btn">
+        <span class="trigger-mark" id="picker-mark"></span>
+        <span class="trigger-name" id="picker-name">Memuat…</span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="pop" id="picker-pop" hidden>
+        <input id="picker-q" type="search" placeholder="Cari model" aria-label="Cari model" autocomplete="off">
+        <ul id="picker-list" role="listbox" aria-label="Model"></ul>
+      </div>
     </div>
-    <div class="row2">
-      <button class="btn quiet" id="clear" type="button">Hapus chat</button>
-      <a class="btn quiet" id="portal" hidden style="text-align:center;text-decoration:none">Buka di portal</a>
+
+    <div class="routes-wrap" id="routes-wrap">
+      <span class="label">Jalur</span>
+      <div class="routes" id="routes" role="radiogroup" aria-label="Jalur provider"></div>
     </div>
+
+    <section class="spec" id="spec" aria-label="Detail model"></section>
+
+    <div class="block">
+      <div class="block-head"><label class="label" for="system">System prompt</label>
+        <div class="presets" id="presets">
+          <button type="button" data-preset="ringkas">Ringkas</button>
+          <button type="button" data-preset="coding">Coding</button>
+          <button type="button" data-preset="json">JSON</button>
+        </div>
+      </div>
+      <textarea id="system" rows="3" placeholder="Opsional, misalnya: Kamu asisten yang menjawab singkat."></textarea>
+    </div>
+
+    <div class="block">
+      <div class="param"><label class="label" for="temp">Temperature</label><output class="num" id="temp-out">0.7</output></div>
+      <input id="temp" type="range" min="0" max="2" step="0.1" value="0.7">
+      <div class="param"><label class="label" for="maxtok">Max token</label><output class="num" id="maxtok-out">1024</output></div>
+      <input id="maxtok" type="range" min="256" max="8192" step="256" value="1024">
+    </div>
+
+    <a class="portal-link" id="portal" hidden>Buka di portal chat</a>
   </aside>
 
-  <section class="chat" aria-label="Percakapan">
+  <section class="canvas" aria-label="Percakapan">
+    <header class="canvas-head">
+      <span class="canvas-title" id="canvas-title"></span>
+      <button class="ghost" id="clear" type="button" hidden>Hapus chat</button>
+    </header>
     <div class="log" id="log" aria-live="polite">
-      <div class="intro" id="intro"><h2>Coba modelnya</h2>Tulis pesan di bawah. Percakapan hanya tersimpan di tab ini dan hilang saat halaman ditutup.</div>
+      <div class="hello" id="intro">
+        <span class="hello-mark" id="hello-mark"></span>
+        <h1 id="title">Memuat…</h1>
+        <p>Percakapan hanya tersimpan di tab ini dan hilang saat halaman ditutup.</p>
+        <div class="starters" id="starters">
+          <button type="button">Jelaskan arsitektur microservice vs monolith secara singkat</button>
+          <button type="button">Buat script Python yang merangkum file CSV</button>
+          <button type="button">Review kode ini dan cari bug-nya</button>
+          <button type="button">Terjemahkan paragraf ke bahasa Inggris yang natural</button>
+        </div>
+      </div>
     </div>
     <form class="composer" id="composer">
-      <textarea id="prompt" rows="1" placeholder="Tulis pesan, Enter untuk kirim, Shift+Enter untuk baris baru" aria-label="Pesan"></textarea>
-      <div class="actions">
-        <button class="btn quiet" id="stop" type="button" hidden>Stop</button>
-        <button class="btn" id="send" type="submit">Kirim</button>
+      <textarea id="prompt" rows="1" placeholder="Tulis pesan…" aria-label="Pesan"></textarea>
+      <div class="composer-bar">
+        <span class="caps-hint" id="caps-hint"></span>
+        <span class="kbd">Enter ↵ kirim · Shift+Enter baris baru</span>
+        <button class="send" id="send" type="submit" aria-label="Kirim">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+        <button class="send stop" id="stop" type="button" aria-label="Stop" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
       </div>
     </form>
   </section>
 </div>
-
-<script>
-const $ = (id) => document.getElementById(id);
-const params = new URLSearchParams(location.search);
-let all = [], models = [], groups = [], model = null, turns = [], controller = null, chatUrl = "";
-let mode = params.get("mode") === "sensitive" ? "sensitive" : getMode();
-
-function showModel(m) {
-  model = m;
-  document.title = `${groupOf(m).name} · Sandbox`;
-  $("title").textContent = groupOf(m).name;
-  const caps = m.caps.map((k) => CAPS[k]?.label || (k === "videoInput" ? "Video" : k)).join(", ") || "tidak ada data";
-  $("facts").innerHTML = [["Jalur", m.provider_label], ["ID API", m.id], ["Keluarga", m.family], ["Konteks", fmtTokens(m.context)],
-    ["Max output", fmtTokens(m.max_output)], ["Kemampuan", caps],
-    ...(m.thinking_levels.length ? [["Thinking", m.thinking_levels.join(", ")]] : []),
-    ["Data sensitif", m.sensitive ? "Boleh (provider di daftar aman)" : "Tidak, prompt berisi data rahasia akan ditahan"]]
-    .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")
-    + (m.aa ? `<dt>Kecerdasan</dt><dd>${scoreBadge(m.aa)} <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">AA Index</a></dd>` : "");
-  portalLink();
-}
-
-// "Buka di portal" carries the model and the last prompt, so the portal chat starts where the sandbox left off
-function portalLink() {
-  const base = portalBase(chatUrl);
-  if (!base || !model) return;
-  const last = [...turns].reverse().find((t) => t.role === "user");
-  const q = last ? `&q=${encodeURIComponent(last.content.slice(0, 2000))}` : "";
-  Object.assign($("portal"), { href: `${base}/?model=${encodeURIComponent(model.id)}${q}`, hidden: false,
-    title: last ? "Buka model ini di portal dengan prompt terakhir" : "Buka model ini di portal" });
-}
-
-function bubble(role, text) {
-  $("intro").hidden = true;
-  const el = document.createElement("div");
-  el.className = `msg ${role}`;
-  if (role === "user") el.textContent = text;
-  else el.innerHTML = `<details class="think" hidden><summary>Proses berpikir</summary><div></div></details><div class="text"></div><div class="stats"></div>`;
-  $("log").append(el);
-  el.scrollIntoView({ block: "end" });
-  return el;
-}
-
-function busy(on) {
-  $("send").disabled = on;
-  $("stop").hidden = !on;
-  $("model").disabled = on;
-  $("route").disabled = on;
-}
-
-function secretsBox(el, text, err) {
-  el.querySelector(".text").innerHTML = `<div class="error-box">Ditahan: ${esc(err.message)}.
-    Hapus datanya, ganti ke mode Sensitif, atau kirim tetap kalau kamu yakin.
-    <div style="margin-top:8px"><button class="btn quiet" type="button">Kirim tetap lewat ${esc(model.provider_label)}</button></div></div>`;
-  el.querySelector("button").addEventListener("click", () => {
-    el.previousElementSibling?.remove();
-    el.remove();
-    send(text, true);
-  });
-}
-
-async function send(text, allowSecrets = false) {
-  turns.push({ role: "user", content: text });
-  portalLink();
-  bubble("user", text);
-  const el = bubble("bot");
-  const out = el.querySelector(".text"), think = el.querySelector(".think"), stats = el.querySelector(".stats");
-  const system = $("system").value.trim();
-  const body = { model: model.id, temperature: +$("temp").value, max_tokens: +$("maxtok").value, mode,
-    allow_secrets: allowSecrets, messages: [...(system ? [{ role: "system", content: system }] : []), ...turns] };
-  controller = new AbortController();
-  busy(true);
-  const start = performance.now();
-  let first = 0, answer = "", usage = null;
-  try {
-    const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body), signal: controller.signal });
-    if (!res.ok) {
-      const info = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(info.error || `HTTP ${res.status}`), { secrets: res.status === 422 });
-    }
-    const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop();
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (data === "[DONE]") continue;
-        let chunk;
-        try { chunk = JSON.parse(data); } catch { continue; }
-        if (chunk.error) throw new Error(chunk.error.message || JSON.stringify(chunk.error));
-        if (chunk.usage) usage = chunk.usage;
-        const delta = chunk.choices?.[0]?.delta || {};
-        const reasoning = delta.reasoning_content || delta.reasoning;
-        if (reasoning) { think.hidden = false; think.lastElementChild.textContent += reasoning; }
-        if (delta.content) {
-          if (!first) first = performance.now();
-          answer += delta.content;
-          out.textContent = answer;
-        }
-      }
-      el.scrollIntoView({ block: "end" });
-    }
-    const secs = (performance.now() - start) / 1000;
-    stats.textContent = [first ? `Token pertama ${((first - start) / 1000).toFixed(1)} dtk` : "",
-      `total ${secs.toFixed(1)} dtk`, usage ? `${usage.prompt_tokens ?? "?"} masuk, ${usage.completion_tokens ?? "?"} keluar` : ""]
-      .filter(Boolean).join(", ");
-  } catch (err) {
-    if (err.name === "AbortError") stats.textContent = "Dihentikan.";
-    else if (err.secrets) secretsBox(el, text, err);
-    else { out.innerHTML = `<div class="error-box">Model tidak menjawab: ${esc(err.message)}</div>`; }
-  } finally {
-    if (answer) turns.push({ role: "assistant", content: answer });
-    else turns.pop();
-    controller = null;
-    busy(false);
-    $("prompt").focus();
-  }
-}
-
-$("composer").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const text = $("prompt").value.trim();
-  if (!text || !model || controller) return;
-  $("prompt").value = "";
-  $("prompt").style.height = "";
-  send(text);
-});
-$("prompt").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
-});
-$("prompt").addEventListener("input", (e) => { e.target.style.height = ""; e.target.style.height = `${e.target.scrollHeight}px`; });
-$("stop").addEventListener("click", () => controller?.abort());
-$("clear").addEventListener("click", () => {
-  controller?.abort();
-  turns = [];
-  portalLink();
-  $("log").querySelectorAll(".msg").forEach((n) => n.remove());
-  $("intro").hidden = false;
-});
-$("model").addEventListener("change", (e) => fillModels(bestRoute(groups.find((g) => g.key === e.target.value)).id));
-$("route").addEventListener("change", (e) => fillModels(e.target.value));
-
-function groupOf(m) { return groups.find((g) => g.key === routeKey(m.id)); }
-
-function routeLabel(r) {
-  const notes = [r.health ? (r.health.ok ? "jalan" : failReason(r.health).label.toLowerCase()) : "", r.sensitive ? "NDA" : ""].filter(Boolean);
-  return `${r.provider_label}${notes.length ? ` (${notes.join(", ")})` : ""}`;
-}
-
-function syncUrl() {
-  history.replaceState(null, "", `/try?model=${encodeURIComponent(model.id)}${mode === "sensitive" ? "&mode=sensitive" : ""}`);
-}
-
-function fillModels(wantedId) {
-  models = all.filter((m) => mode !== "sensitive" || m.sensitive);
-  groups = groupModels(models).sort((a, b) => (b.aa?.score ?? -1) - (a.aa?.score ?? -1) || a.name.localeCompare(b.name));
-  $("model").innerHTML = groups.map((g) => `<option value="${esc(g.key)}">${esc(g.name)}${g.aa ? ` (${g.aa.tier} ${g.aa.score.toFixed(0)})` : ""}</option>`).join("");
-  const wanted = models.find((m) => m.id === wantedId)
-    || (groups.find((g) => g.key === routeKey(wantedId || "")) && bestRoute(groups.find((g) => g.key === routeKey(wantedId))))
-    || (groups[0] && bestRoute(groups[0]));
-  if (!wanted) {
-    $("title").textContent = "Belum ada model untuk mode sensitif";
-    $("facts").innerHTML = "";
-    $("send").disabled = true;
-    return;
-  }
-  $("send").disabled = false;
-  if (model && model.id !== wanted.id) $("clear").click();
-  const group = groupOf(wanted);
-  $("model").value = group.key;
-  $("route").innerHTML = group.routes.map((r) => `<option value="${esc(r.id)}">${esc(routeLabel(r))}</option>`).join("");
-  $("route").value = wanted.id;
-  showModel(wanted);
-  syncUrl();
-}
-
-function applyMode() {
-  setMode(mode);
-  document.querySelectorAll(".modes [data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
-}
-document.querySelector(".modes").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-mode]");
-  if (!btn || controller) return;
-  mode = btn.dataset.mode;
-  applyMode();
-  if (all.length) fillModels(model?.id);
-});
-applyMode();
-
-loadModels().then((data) => {
-  all = data.models.filter((m) => m.chat);
-  chatUrl = data.chat_url || "";
-  fillModels(params.get("model"));
-  $("prompt").focus();
-}).catch((err) => {
-  $("title").textContent = "Daftar model gagal dimuat";
-  $("facts").innerHTML = `<dd class="error-box">${esc(err.message)}</dd>`;
-});
-</script>
+<script src="/try.js"></script>
 </body>
 </html>

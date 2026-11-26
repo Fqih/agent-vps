@@ -108,17 +108,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .error-box details { margin-top: 6px; color: var(--muted); font-size: 13px; }
 .error-box code { font: 12px/1.4 var(--mono); white-space: pre-wrap; word-break: break-all; }
 
-/* sandbox page */
-.try { max-width: 1440px; margin: 0 auto; padding: 20px 24px; display: grid; grid-template-columns: 320px 1fr; gap: 24px;
-  min-height: calc(100vh - 66px); }
-.settings { align-self: start; position: sticky; top: 84px; display: grid; gap: 16px; background: var(--panel);
-  border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
-.settings h1 { font: 700 20px/1.25 var(--sans); letter-spacing: -0.01em; margin: 0; overflow-wrap: anywhere; }
-.settings .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; margin: 0; }
-.settings dt { color: var(--muted); }
-.settings dd { margin: 0; font-variant-numeric: tabular-nums; }
+/* form controls (studio, docs) */
 label.field { display: grid; align-content: start; gap: 6px; font-size: 13px; font-weight: 500; }
-.field input, .field select, .field textarea, .composer textarea {
+.field input, .field select, .field textarea {
   width: 100%; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); padding: 8px 10px; }
 .field textarea { resize: vertical; min-height: 84px; }
 .field .hint { color: var(--muted); font-weight: 400; font-size: 12px; }
@@ -126,19 +118,6 @@ label.field { display: grid; align-content: start; gap: 6px; font-size: 13px; fo
 .btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 9px; padding: 9px 16px; font-weight: 600; cursor: pointer; background: var(--accent); color: var(--accent-ink); }
 .btn.quiet { background: none; color: var(--ink); border: 1px solid var(--line); }
 .btn:disabled { opacity: .5; cursor: default; }
-.chat { display: grid; grid-template-rows: 1fr auto; gap: 14px; min-width: 0; }
-.log { display: grid; gap: 18px; align-content: start; padding: 4px 0 8px; }
-.intro { color: var(--muted); max-width: 60ch; padding: 30px 0; }
-.intro h2 { color: var(--ink); font-size: 24px; letter-spacing: -0.02em; margin: 0 0 8px; }
-.msg { max-width: 78ch; display: grid; gap: 6px; }
-.msg.user { justify-self: end; background: var(--accent-soft); padding: 10px 14px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; }
-.msg.bot .text { white-space: pre-wrap; line-height: 1.6; }
-.msg .think { color: var(--muted); font-size: 13.5px; border-left: 2px solid var(--line); padding-left: 12px; white-space: pre-wrap; }
-.msg .think summary { cursor: pointer; }
-.msg .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.composer { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 18px; display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
-.composer textarea { resize: none; min-height: 52px; max-height: 220px; background: var(--panel); padding: 13px 14px; border-radius: 12px; }
-.composer .actions { display: flex; gap: 8px; }
 
 /* bento grid: column count follows the section's own width, dense flow back-fills the holes big cards leave */
 .family { container-type: inline-size; }
@@ -303,8 +282,6 @@ label.field { display: grid; align-content: start; gap: 6px; font-size: 13px; fo
   .layout { grid-template-columns: 1fr; padding: 16px; }
   .rail { position: static; display: flex; overflow-x: auto; gap: 4px; scrollbar-width: none; }
   .rail a { white-space: nowrap; gap: 6px; }
-  .try { grid-template-columns: 1fr; padding: 16px; }
-  .settings { position: static; }
   .bar-inner { padding: 12px 16px; }
   .navlink, .navlinks { margin-left: 0; }
 }

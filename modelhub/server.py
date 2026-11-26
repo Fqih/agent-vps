@@ -31,6 +31,7 @@ PAGES = {  # fixed whitelist; nothing else on disk is served
     "/try": ("try.html", "text/html; charset=utf-8"), "/docs": ("docs.html", "text/html; charset=utf-8"), "/hub.css": ("hub.css", "text/css; charset=utf-8"),
     "/hub.js": ("hub.js", "text/javascript; charset=utf-8"), "/favicon.svg": ("brand/favicon.svg", "image/svg+xml"),
     "/logos.js": ("logos.js", "text/javascript; charset=utf-8"),
+    "/try.js": ("try.js", "text/javascript; charset=utf-8"), "/try.css": ("try.css", "text/css; charset=utf-8"),
     "/studio": ("studio.html", "text/html; charset=utf-8"), "/studio.js": ("studio.js", "text/javascript; charset=utf-8"),
 }
 CACHE_SECONDS = 300
@@ -98,6 +99,17 @@ def router(cfg: dict, path: str, body: dict | None = None, timeout: int = 30, ke
         timeout=timeout)
 
 
+def open_chat(cfg: dict, request: dict):
+    """Start a chat stream; reasoning models (GPT-5 family) reject a fixed temperature, so retry once without it."""
+    try:
+        return router(cfg, "/chat/completions", request, timeout=TIMEOUT)
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", "replace")
+        if err.code != 400 or "temperature" not in detail or "temperature" not in request:
+            raise urllib.error.HTTPError(err.url, err.code, detail[:500], err.headers, None) from err
+    return router(cfg, "/chat/completions", {k: v for k, v in request.items() if k != "temperature"}, timeout=TIMEOUT)
+
+
 def catalog(cfg: dict, now: float | None = None) -> list:
     now = now or time.time()
     if now - _cache["at"] > CACHE_SECONDS or not _cache["models"]:
@@ -141,6 +153,8 @@ def validate(body: dict, models: list) -> dict:
         out["temperature"] = max(0.0, min(2.0, float(body["temperature"])))
     if body.get("max_tokens"):
         out["max_tokens"] = max(1, min(MAX_TOKENS, int(body["max_tokens"])))
+    if body.get("reasoning_effort") in model["thinking_levels"]:
+        out["reasoning_effort"] = body["reasoning_effort"]
     return out
 
 
@@ -259,10 +273,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError) as err:
             return self.send_json(400, {"error": str(err)})
         try:
-            upstream = router(self.server.cfg, "/chat/completions", request, timeout=TIMEOUT)
+            upstream = open_chat(self.server.cfg, request)
         except urllib.error.HTTPError as err:
-            detail = err.read().decode("utf-8", "replace")[:500]
-            return self.send_json(502, {"error": f"9Router {err.code}: {detail}"})
+            return self.send_json(502, {"error": f"9Router {err.code}: {err.msg}"})
         except OSError as err:
             return self.send_json(502, {"error": f"9Router tidak bisa dihubungi: {err}"})
         self.send_response(200)

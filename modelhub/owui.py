@@ -61,6 +61,56 @@ def sync_hidden(key: str, failing: set, managed: dict) -> dict:
     return {"created": sorted(created), "toggled": sorted(toggled)}
 
 
+PROVIDER_LABELS = {
+    "ag": "Antigravity", "cc": "Claude Code", "cx": "Codex", "ds": "DeepSeek", "gh": "Copilot", "oc": "OpenCode",
+    "openai": "OpenAI", "openrouter": "OpenRouter", "nvidia": "NVIDIA",
+}
+WORDS = {"gpt": "GPT", "glm": "GLM", "deepseek": "DeepSeek", "minimax": "MiniMax", "oss": "OSS", "vl": "VL",
+         "tts": "TTS", "ai": "AI", "xs": "XS"}
+
+
+def pretty_name(model_id: str) -> str:
+    """Display name without slashes: 'cx/gpt-6.2-sol' -> 'GPT 6.2 Sol (Codex)'."""
+    provider, _, rest = model_id.partition("/") if "/" in model_id else ("", "", model_id)
+    last = re.sub(r"\[(\w+)\]", r"-\1", rest.split("/")[-1]).replace(":", "-")
+    words = []
+    for token in filter(None, last.split("-")):
+        prev = words[-1] if words else ""
+        if token.isdigit() and re.fullmatch(r"\d{4}(-\d\d)*", prev) and len(token) == 2:
+            words[-1] += "-" + token  # date: 2024-07-18
+        elif token.isdigit() and len(token) <= 2 and re.fullmatch(r"\d{1,2}(\.\d{1,2})*", prev):
+            words[-1] += "." + token  # claude-opus-5-5 -> 5.5
+        elif token.lower() in WORDS:
+            words.append(WORDS[token.lower()])
+        elif re.fullmatch(r"\d+[bmk]", token):
+            words.append(token.upper())  # 12b -> 12B, 1m -> 1M
+        else:
+            words.append(token[0].upper() + token[1:])
+    name = " ".join(words)
+    return f"{name} ({PROVIDER_LABELS.get(provider, provider)})" if provider else name
+
+
+def sync_names(key: str) -> int:
+    """Give every 9Router model a readable name in the portal; manual names are kept. Returns rows changed."""
+    rows = {row["id"]: row for row in api(key, "GET", "/api/v1/models/base") or []}
+    models = (api(key, "GET", "/api/models") or {}).get("data", [])
+    live = {m["id"] for m in models
+            if not m.get("pipe") and not (m.get("info") or {}).get("base_model_id")}
+    new_rows = [{"id": i, "name": pretty_name(i), "meta": {"auto_name": True}, "params": {}, "is_active": True}
+                for i in sorted(live - rows.keys())]
+    if new_rows:
+        api(key, "POST", "/api/v1/models/import", {"models": new_rows})
+    updated = 0
+    for model_id, row in sorted(rows.items()):
+        meta = row.get("meta") or {}
+        auto = meta.get("auto_name") or row.get("name") == model_id or "/" in (row.get("name") or "")
+        if auto and row.get("name") != pretty_name(model_id):
+            api(key, "POST", "/api/v1/models/model/update",
+                dict(row, name=pretty_name(model_id), meta=dict(meta, auto_name=True)))
+            updated += 1
+    return len(new_rows) + updated
+
+
 def set_pins(key: str, model_ids: list) -> None:
     """Make the hub favorites the portal's default pinned models."""
     config = api(key, "GET", "/api/v1/configs/models")

@@ -84,6 +84,11 @@ def sync_portal(results: dict, key: str) -> None:
         managed = owui.sync_hidden(key, failing, store.load("owui.json", {}))
         store.save("owui.json", managed)
         log.info("portal: %d models hidden", len(managed["created"]) + len(managed["toggled"]))
+    if key:
+        try:
+            log.info("portal: %d model names updated", owui.sync_names(key))
+        except Exception:
+            log.exception("portal name sync failed")
 
 
 def main() -> int:

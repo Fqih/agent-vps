@@ -137,6 +137,14 @@ class Handler(BaseHTTPRequestHandler):
             only_quota = urllib.parse.parse_qs(url.query).get("only") == ["quota"]  # hub filler polls this
             body = gather(self.ctx, now, {"quota": quota.collect}) if only_quota else gather(self.ctx, now)
             return self._send(200, "application/json; charset=utf-8", json.dumps(body, ensure_ascii=False))
+        if url.path == "/jobs":  # Arka Karier tool reads the job tracker here
+            params = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
+            try:
+                limit = int(params.get("limit", 50))
+            except ValueError:
+                return self._send(400, "text/plain", "bad limit")
+            rows = jobs.listing(self.ctx, status=params.get("status", ""), query=params.get("q", ""), limit=limit)
+            return self._send(200, "application/json; charset=utf-8", json.dumps(rows, ensure_ascii=False))
         with closing(tasks.connect(self.ctx["tasks_db"])) as db:
             if url.path == "/":
                 return self._send(200, "text/html; charset=utf-8",

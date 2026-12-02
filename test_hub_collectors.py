@@ -54,6 +54,16 @@ class Collectors(unittest.TestCase):
         # same 24 h window as new_matches: BI (3 days old) is not "new"
         self.assertEqual(jobs.collect(self.ctx, NOW)["top_new"], [{"title": "Data Analyst", "company": "PT A"}])
 
+    def test_jobs_listing_filters_and_orders_newest_first(self):
+        rows = jobs.listing(self.ctx)
+        self.assertEqual([r["title"] for r in rows], ["DE", "Data Analyst", "BI", "DS", "ML"])  # tie: newer id first
+        self.assertEqual(set(rows[0]), {"id", "title", "company", "location", "status", "url", "created_at",
+                                        "applied_at", "next_remind"})
+        self.assertEqual([r["title"] for r in jobs.listing(self.ctx, status="dilamar,interview")], ["DS", "ML"])
+        self.assertEqual([r["title"] for r in jobs.listing(self.ctx, query="pt b")], ["BI"])
+        self.assertEqual(len(jobs.listing(self.ctx, limit=2)), 2)
+        self.assertEqual(len(jobs.listing(self.ctx, limit=10_000)), 5)  # capped, not an error
+
     def test_queue_recent_tasks(self):
         db = tasks.connect(self.ctx["tasks_db"])
         for i in range(4):

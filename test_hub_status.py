@@ -105,6 +105,15 @@ class Http(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual((data["vps"], data["level"]), (OK["vps"], "ok"))
 
+    def test_jobs_json_passes_filters(self):
+        base = self.serve("rahasia")
+        with mock.patch.object(status.jobs, "listing", return_value=[{"title": "ML"}]) as listing:
+            code, body = self.get(f"{base}/jobs?token=rahasia&status=dilamar&q=telkom&limit=5")
+        self.assertEqual((code, json.loads(body)), (200, [{"title": "ML"}]))
+        self.assertEqual(listing.call_args.kwargs, {"status": "dilamar", "query": "telkom", "limit": 5})
+        self.assertEqual(self.get(f"{base}/jobs?token=salah")[0], 403)
+        self.assertEqual(self.get(f"{base}/jobs?token=rahasia&limit=x")[0], 400)
+
     def post(self, url, body: bytes):
         req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
         try:

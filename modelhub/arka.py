@@ -13,7 +13,7 @@ from pathlib import Path
 from modelhub.guard import find_secrets
 
 PERSONA = Path(os.environ.get("ARKA_PERSONA") or Path.home() / ".config/arka/persona.md")
-CHAIN = [m for m in os.environ.get("ARKA_MODELS", "cc/claude-sonnet-5-5,cx/gpt-6.2-sol,ag/gemini-3.8-flash").split(",") if m]
+CHAIN = [m for m in os.environ.get("ARKA_MODELS", "cc/claude-sonnet-5-5,cx/gpt-6.2-sol,ag/gemini-3.8-flash-tiered").split(",") if m]
 SAFE = tuple(p + "/" for p in os.environ.get("MODELHUB_SENSITIVE", "cc,cx").split(",") if p)
 FALLBACK_PERSONA = "Kamu adalah Arka, asisten AI pribadi Faqih. Jawab ringkas dan teknis."
 PASSTHROUGH = ("stream", "stream_options", "temperature", "top_p", "max_tokens", "stop", "tools", "tool_choice",

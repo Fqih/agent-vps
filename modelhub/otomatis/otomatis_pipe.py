@@ -11,15 +11,15 @@ from pydantic import BaseModel, Field
 # Each route is a fallback chain. Secrets only go to the first-party subscriptions (Claude Code, Codex).
 ROUTES = {
     "rahasia": "cc/claude-sonnet-5-5;cx/gpt-6.2-sol",
-    "gambar": "cx/gpt-6.2-sol;cc/claude-sonnet-5-5;ag/gemini-3.8-flash",
+    "gambar": "cx/gpt-6.2-sol;cc/claude-sonnet-5-5;ag/gemini-3.8-flash-tiered",
     "kode": "cc/claude-sonnet-5-5;cx/gpt-6.2-sol;ds/deepseek-v4-pro",
-    "cepat": "ds/deepseek-v4-flash;ag/gemini-3.8-flash;gh/gpt-4o-mini",
+    "cepat": "ds/deepseek-v4-flash;ag/gemini-3.8-flash-tiered;gh/gpt-4o-mini",
     "umum": "cc/claude-sonnet-5-5;cx/gpt-6.2-sol;ds/deepseek-v4-pro",
 }
 NAMES = {
     "cc/claude-sonnet-5-5": "Claude Sonnet 5.5",
     "cx/gpt-6.2-sol": "GPT 6.2 Sol",
-    "ag/gemini-3.8-flash": "Gemini 3.8 Flash",
+    "ag/gemini-3.8-flash-tiered": "Gemini 3.8 Flash",
     "ds/deepseek-v4-pro": "DeepSeek V4 Pro",
     "ds/deepseek-v4-flash": "DeepSeek V4 Flash",
     "gh/gpt-4o-mini": "GPT 4o Mini",

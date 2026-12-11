@@ -18,6 +18,7 @@ REVIEWABLE = ("ready_for_review", "render_failed")
 VIEW_CLIP = ("id, job_id, status, '{}' as clipspec, title, hook, caption, hashtags, lines, duration, version, files, "
              "error_msg, reviewed_at, created_at, updated_at")  # list and detail views skip the big ClipSpec blob
 LIST_LIMIT = 30
+MAX_CLIPS_PER_JOB = 20
 CLIP_COLUMNS = {"title": False, "hook": False, "caption": False, "duration": False,
                 "hashtags": True, "lines": True, "clipspec": True}  # column -> stored as JSON
 SCHEMA = """
@@ -254,6 +255,8 @@ class Db:
             if (status == "rejected") if allowed is None else (status not in allowed):
                 raise Conflict("klip berstatus %s, aksi %s tidak bisa dilakukan" % (status, action))
             _cancel_clip_tasks(c, clip_id)  # anything still open for this clip is about to be superseded
+            if "version" in parsed and parsed["version"] != clip["version"]:
+                raise Conflict("klip sudah berubah (versi %d), muat ulang halaman" % clip["version"])
             if action == "approve":
                 c.execute("update clips set status='approved', reviewed_at=?, updated_at=? where id=?",
                           (now, now, clip_id))
@@ -363,6 +366,9 @@ class Db:
             except KeyError:
                 c.execute("rollback")
                 raise
+            if c.execute("select count(*) from clips where job_id=?", (task["job_id"],)).fetchone()[0] >= MAX_CLIPS_PER_JOB:
+                c.execute("rollback")
+                raise ValueError("maksimal %d klip per job" % MAX_CLIPS_PER_JOB)
             clip_id = new_id()
             c.execute("insert into clips(id, job_id, status, created_at, updated_at) values(?,?,?,?,?)",
                       (clip_id, task["job_id"], "rendering", now, now))
@@ -384,11 +390,12 @@ class Db:
             return (clip is not None and clip["job_id"] == task["job_id"]
                     and task["clip_id"] in (None, clip_id))
 
-    def publish_file(self, task_id: str, lease, clip_id: str, name: str) -> None:
-        """Record an uploaded file; KeyError when the lease, the task or the clip is gone by now."""
-        self._publish(clip_id, name, (task_id, lease))
+    def publish_file(self, task_id: str, lease, clip_id: str, name: str, move=None) -> None:
+        """Record an uploaded file; KeyError when the lease, the task or the clip is gone by now.
+        `move` (moving the finished upload into place) runs inside the write lock, only after the lease checked out."""
+        self._publish(clip_id, name, (task_id, lease), move)
 
-    def _publish(self, clip_id: str, name: str, owner=None) -> None:
+    def _publish(self, clip_id: str, name: str, owner=None, move=None) -> None:
         with self.conn() as c:
             c.execute("begin immediate")
             try:
@@ -402,6 +409,12 @@ class Db:
                 if row is None or row["status"] == "rejected":
                     raise KeyError(clip_id)
             except KeyError:
+                c.execute("rollback")
+                raise
+            try:
+                if move is not None:
+                    move()
+            except BaseException:
                 c.execute("rollback")
                 raise
             files = json.loads(row["files"])
@@ -419,8 +432,9 @@ class Db:
                 c.execute("rollback")
                 raise
             for clip_id, meta in updates.items():
-                if task["kind"] != "process" and clip_id != task["clip_id"]:
-                    continue  # a render or regenerate task may only touch its own clip
+                if task["kind"] != "process" and (clip_id != task["clip_id"]
+                                                  or json.loads(task["payload"]).get("final")):
+                    continue  # a render task may only touch its own clip, and a final render never changes the text
                 if c.execute("select 1 from clips where id=? and job_id=?", (clip_id, task["job_id"])).fetchone():
                     _apply_meta(c, clip_id, meta, now)
             if task["kind"] == "process":

@@ -4,18 +4,32 @@
 > from modelhub import arka, keys, klip_routes, owui, rank, store, studio
 36a37
 >     "/klip": ("klip.html", "text/html; charset=utf-8"), "/klip.js": ("klip.js", "text/javascript; charset=utf-8"),
-222a224,225
+161a163,166
+> def _no_constant(name: str):
+>     raise ValueError("JSON tidak boleh berisi " + name)
+> 
+> 
+163a169
+>     timeout = 60  # a client that stalls mid-request must not hold a thread (or an upload's temp file) forever
+220c226
+<         return json.loads(self.rfile.read(size))
+---
+>         return json.loads(self.rfile.read(size), parse_constant=_no_constant)
+222a229,230
 >         if klip_routes.owns(self.path):
 >             return klip_routes.handle(self, "GET")
-246a250,254
+223a232,233
+>         if path in ("/klip", "/klip.js") and not self.host_ok():
+>             return self.send_json(403, {"error": "host tidak diizinkan"})
+246a257,261
 >     def do_PUT(self):
 >         if klip_routes.owns(self.path):
 >             return klip_routes.handle(self, "PUT")
 >         self.send_json(404, {"error": "not found"})
 > 
-247a256,257
+247a263,264
 >         if klip_routes.owns(self.path):
 >             return klip_routes.handle(self, "POST")
-424a435,436
+424a442,443
 >     klip_routes.configure()
 >     threading.Thread(target=klip_routes.cleanup_loop, daemon=True).start()

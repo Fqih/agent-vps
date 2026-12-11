@@ -11,6 +11,7 @@ const STATUS = { queued: "antre", fetching: "mengunduh", transcribing: "transkri
   editing: "menunggu render", regenerating: "dibuat ulang", render_failed: "render gagal" };
 const drafts = new Map(); // clip id -> unsaved edits, kept across refreshes
 let busy = false;
+let cards = new Map(); // job id -> { sig, node }
 
 async function api(method, path, body) {
   const res = await fetch(path, { method, headers: { "Content-Type": "application/json" },
@@ -26,7 +27,9 @@ function pill(status) {
 }
 
 function draftFor(clip) {
-  if (!drafts.has(clip.id)) drafts.set(clip.id, { hook: clip.hook, caption: clip.caption, lines: clip.lines.map((l) => ({ id: l.id, text: l.text })) });
+  const old = drafts.get(clip.id);
+  if (old && old.version !== clip.version) drafts.delete(clip.id);  // another tab re-rendered it: drop stale edits
+  if (!drafts.has(clip.id)) drafts.set(clip.id, { version: clip.version, hook: clip.hook, caption: clip.caption, lines: clip.lines.map((l) => ({ id: l.id, text: l.text })) });
   return drafts.get(clip.id);
 }
 
@@ -34,10 +37,21 @@ async function review(clip, action, extra, card) {
   const err = card.querySelector(".err");
   err.textContent = "";
   try {
-    await api("POST", "/api/klip/clips/" + clip.id + "/review", Object.assign({ action }, extra));
+    await api("POST", "/api/klip/clips/" + clip.id + "/review", Object.assign({ action, version: clip.version }, extra));
     drafts.delete(clip.id);
     await refresh(true);
   } catch (e) { err.textContent = e.message; }
+}
+
+// Only what the owner actually changed goes to the server; untouched empty fields would fail validation.
+function changedFields(clip, draft) {
+  const edit = {};
+  if (draft.hook !== clip.hook) edit.hook = draft.hook;
+  if (draft.caption !== clip.caption) edit.caption = draft.caption;
+  const was = new Map(clip.lines.map((l) => [l.id, l.text]));
+  const lines = draft.lines.filter((l) => was.get(l.id) !== l.text);
+  if (lines.length) edit.lines = lines;
+  return edit;
 }
 
 function clipCard(clip) {
@@ -47,7 +61,7 @@ function clipCard(clip) {
     poster: clip.files["thumb.jpg"] || "" }));
   card.append(el("div", { className: "job-head" }, el("strong", { textContent: clip.title }), pill(clip.status)));
   if (clip.error_msg) card.append(el("p", { className: "err", textContent: clip.error_msg }));
-  const editable = clip.status === "ready_for_review";
+  const editable = clip.status === "ready_for_review" || clip.status === "render_failed";
   if (editable) {
     const d = draftFor(clip);
     const hook = el("textarea", { rows: 2, maxLength: 120, value: d.hook });
@@ -64,23 +78,31 @@ function clipCard(clip) {
       el("label", { className: "muted", textContent: "Caption" }), cap,
       el("details", {}, el("summary", { className: "muted", textContent: "Baris subtitle" }), lines));
   } else {
-    card.append(el("p", { textContent: clip.hook }), el("p", { className: "muted", textContent: clip.caption }));
+    card.append(el("p", { textContent: clip.hook }), el("p", { className: "muted", textContent: clip.caption + "\n" + clip.hashtags.join(" ") }));
   }
   const btns = el("div", { className: "btns" });
   const btn = (label, cls, fn) => btns.append(el("button", { type: "button", className: cls || "", textContent: label, onclick: fn }));
   if (editable) {
     btn("Approve", "go", () => review(clip, "approve", {}, card));
-    btn("Simpan edit", "", () => { const d = drafts.get(clip.id);
-      review(clip, "edit", { hook: d.hook, caption: d.caption, hashtags: clip.hashtags, lines: d.lines }, card); });
+    btn("Simpan edit", "", () => {
+      const edit = changedFields(clip, drafts.get(clip.id));
+      if (!Object.keys(edit).length) { card.querySelector(".err").textContent = "Belum ada yang diubah"; return; }
+      review(clip, "edit", edit, card);
+    });
     btn("Buat ulang", "", () => review(clip, "regenerate", {}, card));
   }
   if (clip.status !== "rejected") btn("Tolak", "no", () => review(clip, "reject", {}, card));
   const out = clip.files["final.mp4"];
+  if (clip.status === "approved" && !out) card.append(el("p", { className: "muted", textContent: "Menunggu render final…" }));
   if (clip.status === "approved" && out) {
     btns.append(el("a", { href: out + "&download=1", textContent: "Download mp4" }));
     btn("Salin caption", "", async () => {
       const text = clip.caption + "\n\n" + clip.hashtags.join(" ");
-      try { await navigator.clipboard.writeText(text); } catch (e) { card.querySelector(".err").textContent = "Salin gagal; pilih teks manual"; }
+      try { await navigator.clipboard.writeText(text); } catch (e) {
+        // plain-http tailnet pages have no Clipboard API: show the text selected so a long-press copies it
+        const box = el("textarea", { rows: 4, readOnly: true, value: text });
+        card.append(box); box.focus(); box.select();
+      }
     });
   }
   card.append(btns, el("p", { className: "err" }));
@@ -96,6 +118,12 @@ function jobCard(job) {
       el("div", { className: "bar-track" }, el("div", { className: "bar-fill", style: "width:" + Math.round(job.progress * 100) + "%" })));
   }
   if (job.error_msg) sec.append(el("p", { className: "err", textContent: job.error_code + ": " + job.error_msg }));
+  if (job.status === "failed") {
+    const msg = el("p", { className: "err" });
+    sec.append(el("div", { className: "btns" }, el("button", { type: "button", className: "go", textContent: "Coba lagi", onclick: async () => {
+      try { await api("POST", "/api/klip/jobs/" + job.id + "/retry", {}); await refresh(true); } catch (e) { msg.textContent = e.message; }
+    } })), msg);
+  }
   if (job.clips.length) sec.append(el("div", { className: "clips" }, ...job.clips.map(clipCard)));
   return sec;
 }
@@ -112,7 +140,17 @@ async function refresh(force) {
     if (data.low_disk) notes.push("Disk VPS bebas kurang dari 5 GB: hapus klip lama.");
     $("banner").hidden = !notes.length;
     $("banner").textContent = notes.join(" ");
-    $("jobs").replaceChildren(...data.jobs.map(jobCard));
+    // A card is rebuilt only when its data changed, so a playing video survives the 5 s poll.
+    const next = new Map();
+    const nodes = data.jobs.map((job) => {
+      const sig = JSON.stringify(job);
+      const old = cards.get(job.id);
+      const node = old && old.sig === sig ? old.node : jobCard(job);
+      next.set(job.id, { sig, node });
+      return node;
+    });
+    cards = next;
+    $("jobs").replaceChildren(...nodes);
   } catch (e) { $("banner").hidden = false; $("banner").textContent = "Gagal memuat: " + e.message; }
   busy = false;
 }

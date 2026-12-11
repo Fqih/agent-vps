@@ -18,8 +18,8 @@ FILE_TYPES = {"mp4": "video/mp4", "jpg": "image/jpeg", "ass": "text/plain; chars
 PRESETS = ("karaoke_bold", "pop_word")
 STAGES = ("fetching", "transcribing", "analyzing", "rendering")
 ACTIONS = ("approve", "reject", "regenerate", "edit")
-MAX_URL, MAX_NOTE, MAX_TITLE, MAX_HOOK, MAX_CAPTION, MAX_LINE = 300, 500, 200, 120, 2200, 120
-MAX_LINES, MAX_TAGS, MAX_SPEC = 200, 30, 200_000
+MAX_URL, MAX_NOTE, MAX_TITLE, MAX_HOOK, MAX_CAPTION, MAX_LINE = 300, 500, 200, 120, 2200, 60
+MAX_LINES, MAX_TAGS, MAX_SPEC = 120, 30, 200_000
 
 
 def valid_id(value) -> bool:
@@ -125,8 +125,13 @@ def _lines(value, times: bool) -> list:
 def parse_review(body) -> dict:
     if not isinstance(body, dict) or body.get("action") not in ACTIONS:
         raise ValueError("action harus salah satu dari: " + ", ".join(ACTIONS))
+    seen = {}
+    if "version" in body:
+        if isinstance(body["version"], bool) or not isinstance(body["version"], int) or body["version"] < 1:
+            raise ValueError("version harus bilangan bulat >= 1")
+        seen["version"] = body["version"]
     if body["action"] != "edit":
-        return {"action": body["action"]}
+        return dict(seen, action=body["action"])
     edit = {}
     if "hook" in body:
         edit["hook"] = _text(body["hook"], "hook", MAX_HOOK)
@@ -138,7 +143,7 @@ def parse_review(body) -> dict:
         edit["lines"] = _lines(body["lines"], times=False)
     if not edit:
         raise ValueError("edit butuh minimal satu dari: hook, caption, hashtags, lines")
-    return {"action": "edit", "edit": edit}
+    return dict(seen, action="edit", edit=edit)
 
 
 def parse_clip_meta(body) -> dict:
@@ -163,8 +168,12 @@ def parse_clip_meta(body) -> dict:
         meta["duration"] = float(seconds)
     if "clipspec" in body:
         spec = body["clipspec"]
-        if not isinstance(spec, dict) or len(json.dumps(spec)) > MAX_SPEC:
-            raise ValueError("clipspec harus objek maks %d byte" % MAX_SPEC)
+        try:
+            too_big = not isinstance(spec, dict) or len(json.dumps(spec, allow_nan=False)) > MAX_SPEC
+        except (ValueError, TypeError, RecursionError):
+            too_big = True  # NaN/Infinity or something that is not JSON
+        if too_big:
+            raise ValueError("clipspec harus objek JSON yang valid maks %d byte" % MAX_SPEC)
         meta["clipspec"] = spec
     return meta
 

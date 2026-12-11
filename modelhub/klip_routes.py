@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import math
 import os
 import re
 import shutil
@@ -230,7 +231,7 @@ def w_progress(h, match, query: str) -> None:
         return
     stage, fraction, title = (body.get("stage"), body.get("progress"), body.get("title"))
     if (stage not in klip.STAGES or isinstance(fraction, bool) or not isinstance(fraction, (int, float))
-            or fraction != fraction or not (title is None or (isinstance(title, str) and 0 < len(title) <= klip.MAX_TITLE))):
+            or not math.isfinite(fraction) or not 0 <= fraction <= 1 or not (title is None or (isinstance(title, str) and 0 < len(title) <= klip.MAX_TITLE))):
         return h.send_json(400, {"error": "stage, progress (0-1) atau title tidak valid"})
     if not db().progress(match.group("id"), _lease(body), stage, float(fraction), title):
         return h.send_json(404, {"error": "tugas tidak aktif atau lease salah"})
@@ -290,8 +291,8 @@ def _discard(path: Path) -> None:
     _cleaned_uploads += 1
 
 
-def receive(h, dest: Path, size: int) -> None:
-    """Stream the request body into dest through a temp file; nothing is left behind on failure."""
+def receive(h, dest: Path, size: int) -> Path:
+    """Stream the request body into a request-unique temp file next to dest; the caller moves it into place."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name("%s.%s.part" % (dest.name, klip_db.new_id()))
     try:
@@ -303,10 +304,10 @@ def receive(h, dest: Path, size: int) -> None:
                     raise ConnectionError("upload terputus")
                 f.write(chunk)
                 left -= len(chunk)
-        os.replace(str(tmp), str(dest))
     except BaseException:
         _discard(tmp)
         raise
+    return tmp
 
 
 def w_upload(h, match, query: str) -> None:
@@ -329,7 +330,7 @@ def w_upload(h, match, query: str) -> None:
         _inflight["bytes"] += size
     dest = media() / clip["job_id"] / clip_id / name
     try:
-        receive(h, dest, size)
+        tmp = receive(h, dest, size)
     except (ConnectionError, TimeoutError) as err:
         return log.warning("upload %s/%s terputus: %s", clip_id, name, err)  # the client is gone, nobody to answer
     except OSError as err:
@@ -338,11 +339,15 @@ def w_upload(h, match, query: str) -> None:
     finally:
         with _inflight_lock:
             _inflight["bytes"] -= size
-    try:
-        db().publish_file(task_id, lease, clip_id, name)
+    try:  # the rename happens inside the db write lock, after the lease is re-checked
+        db().publish_file(task_id, lease, clip_id, name, lambda: os.replace(str(tmp), str(dest)))
     except KeyError:
-        _discard(dest)  # the clip or the claim vanished while the body was arriving
+        _discard(tmp)  # the clip or the claim vanished while the body was arriving; the current file is untouched
         return h.send_json(409, {"error": "klip atau claim sudah tidak berlaku"})
+    except OSError as err:
+        _discard(tmp)
+        log.error("upload %s/%s gagal dipindah: %s", clip_id, name, err)
+        return h.send_json(507, {"error": "gagal menyimpan file di VPS"})
     h.send_json(200, {"bytes": size})
 
 

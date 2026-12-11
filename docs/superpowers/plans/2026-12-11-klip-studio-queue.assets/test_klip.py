@@ -96,9 +96,44 @@ class ByteRange(unittest.TestCase):
         self.assertIsNone(klip.parse_range("bytes=0-9", 0))
 
     def test_unsatisfiable(self):
-        for header in ("bytes=1000-", "bytes=2000-3000", "bytes=5-2", "bytes=-0"):
+        for header in ("bytes=1000-", "bytes=2000-3000", "bytes=-0"):
             with self.assertRaises(ValueError, msg=header):
                 klip.parse_range(header, 1000)
+
+
+class StrictValues(unittest.TestCase):
+    def test_non_finite_and_bad_intervals_rejected(self):
+        for bad in (float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                klip.parse_clip_meta({"lines": [{"id": "a", "text": "x", "start": bad, "end": 1}]})
+            with self.assertRaises(ValueError):
+                klip.parse_clip_meta({"duration": bad})
+        with self.assertRaises(ValueError):  # end before start
+            klip.parse_clip_meta({"lines": [{"id": "a", "text": "x", "start": 2, "end": 1}]})
+        with self.assertRaises(ValueError):  # duplicate id
+            klip.parse_clip_meta({"lines": [{"id": "a", "text": "x", "start": 0, "end": 1},
+                                            {"id": "a", "text": "y", "start": 1, "end": 2}]})
+        with self.assertRaises(ValueError):
+            klip.parse_review({"action": "edit", "lines": [{"id": "a", "text": "x"}, {"id": "a", "text": "y"}]})
+
+    def test_inverted_range_is_ignored(self):
+        self.assertIsNone(klip.parse_range("bytes=5-2", 10))
+
+
+class Limits(unittest.TestCase):
+    def test_clipspec_must_be_finite_and_lines_bounded(self):
+        with self.assertRaises(ValueError):
+            klip.parse_clip_meta({"clipspec": {"x": float("inf")}})
+        with self.assertRaises(ValueError):
+            klip.parse_clip_meta({"lines": [{"id": "a%d" % i, "text": "x", "start": 0, "end": 1}
+                                            for i in range(klip.MAX_LINES + 1)]})
+        with self.assertRaises(ValueError):
+            klip.parse_clip_meta({"lines": [{"id": "a", "text": "x" * (klip.MAX_LINE + 1), "start": 0, "end": 1}]})
+
+    def test_review_may_carry_the_seen_version(self):
+        self.assertEqual(klip.parse_review({"action": "approve", "version": 3})["version"], 3)
+        with self.assertRaises(ValueError):
+            klip.parse_review({"action": "approve", "version": "3"})
 
 
 class Helpers(unittest.TestCase):
@@ -120,10 +155,10 @@ class Queue(unittest.TestCase):
     def ready_clip(self, now=1000.0):
         job = self.db.create_job(self.params, now=now)
         task = self.db.claim_task(now=now)
-        clip = self.db.add_clip(task["id"], {"title": "K", "hook": "h", "caption": "c", "hashtags": ["#a"],
+        clip = self.db.add_clip(task["id"], task["lease"], {"title": "K", "hook": "h", "caption": "c", "hashtags": ["#a"],
                                              "lines": [{"id": "l1", "text": "halo", "start": 0.0, "end": 1.0}]}, now=now)
         self.db.mark_file(clip, "preview.mp4")
-        self.db.complete_task(task["id"], {}, now=now)
+        self.db.complete_task(task["id"], task["lease"], {}, now=now)
         return job, clip
 
     def test_job_enters_the_queue_and_is_claimed_once(self):
@@ -154,35 +189,36 @@ class Queue(unittest.TestCase):
     def test_progress_and_complete_make_clips_reviewable(self):
         job = self.db.create_job(self.params, now=1)
         task = self.db.claim_task(now=2)
-        self.assertTrue(self.db.progress(task["id"], "transcribing", 0.4, title="Podcast A"))
+        self.assertTrue(self.db.progress(task["id"], task["lease"], "transcribing", 0.4, title="Podcast A"))
         self.assertEqual(self.db.get_job(job)["status"], "transcribing")
-        clip = self.db.add_clip(task["id"], {"title": "Klip 1", "hook": "Dengar ini"})
+        clip = self.db.add_clip(task["id"], task["lease"], {"title": "Klip 1", "hook": "Dengar ini"})
         self.db.mark_file(clip, "preview.mp4")
         self.db.mark_file(clip, "preview.mp4")  # idempotent
-        self.db.complete_task(task["id"], {clip: {"caption": "cap"}})
+        self.db.complete_task(task["id"], task["lease"], {clip: {"caption": "cap"}})
         got = self.db.get_job(job)
         self.assertEqual((got["status"], got["title"]), ("ready_for_review", "Podcast A"))
         self.assertEqual((got["clips"][0]["status"], got["clips"][0]["caption"], got["clips"][0]["files"]),
                          ("ready_for_review", "cap", ["preview.mp4"]))
-        self.assertFalse(self.db.progress(task["id"], "rendering", 0.5))  # task is done now
+        self.assertFalse(self.db.progress(task["id"], task["lease"], "rendering", 0.5))  # task is done now
 
     def test_clips_without_a_preview_do_not_count(self):
         job = self.db.create_job(self.params)
         task = self.db.claim_task()
-        self.db.add_clip(task["id"], {"title": "tanpa preview"})
-        self.db.complete_task(task["id"], {})
+        self.db.add_clip(task["id"], task["lease"], {"title": "tanpa preview"})
+        self.db.complete_task(task["id"], task["lease"], {})
         got = self.db.get_job(job)
         self.assertEqual((got["status"], got["error_code"], got["clips"]), ("failed", "no_clips", []))
 
     def test_failed_tasks_mark_the_job_or_the_clip(self):
         job = self.db.create_job(self.params)
         task = self.db.claim_task()
-        self.db.fail_task(task["id"], "fetch_error", "video privat")
+        self.db.fail_task(task["id"], task["lease"], "fetch_error", "video privat")
         got = self.db.get_job(job)
         self.assertEqual((got["status"], got["error_code"], got["error_msg"]), ("failed", "fetch_error", "video privat"))
         _, clip = self.ready_clip()
         self.db.review(clip, {"action": "regenerate"})
-        self.db.fail_task(self.db.claim_task()["id"], "llm_error", "model down")
+        failing = self.db.claim_task()
+        self.db.fail_task(failing["id"], failing["lease"], "llm_error", "model down")
         row = self.db.get_clip(clip)
         self.assertEqual((row["status"], row["error_msg"]), ("render_failed", "model down"))
         self.db.review(clip, {"action": "approve"})  # a failed clip can be retried
@@ -198,7 +234,7 @@ class Queue(unittest.TestCase):
                          ("render", clip, False, 2))
         self.assertEqual(task["clip"]["hook"], "baru")
         self.db.mark_file(clip, "preview.mp4")
-        self.db.complete_task(task["id"], {})
+        self.db.complete_task(task["id"], task["lease"], {clip: {"clipspec": {"v": 2}}})
         self.assertEqual(self.db.get_clip(clip)["status"], "ready_for_review")
 
     def test_approve_queues_a_final_render(self):
@@ -207,7 +243,7 @@ class Queue(unittest.TestCase):
         task = self.db.claim_task()
         self.assertEqual((task["kind"], task["payload"]["final"]), ("render", True))
         self.db.mark_file(clip, "final.mp4")
-        self.db.complete_task(task["id"], {})
+        self.db.complete_task(task["id"], task["lease"], {})
         got = self.db.get_clip(clip)
         self.assertEqual(got["status"], "approved")
         self.assertIn("final.mp4", got["files"])
@@ -217,17 +253,18 @@ class Queue(unittest.TestCase):
         self.db.review(clip, {"action": "approve"})
         task = self.db.claim_task()
         self.db.mark_file(clip, "final.mp4")
-        self.db.complete_task(task["id"], {})
+        self.db.complete_task(task["id"], task["lease"], {})
         self.db.review(clip, {"action": "edit", "edit": {"caption": "x"}})
         got = self.db.get_clip(clip)
-        self.assertEqual((got["status"], got["files"]), ("editing", ["preview.mp4"]))
+        self.assertEqual((got["status"], got["files"]), ("editing", []))
 
     def test_regenerate_queues_a_task_and_takes_the_new_copy(self):
         _, clip = self.ready_clip()
         self.db.review(clip, {"action": "regenerate"})
         task = self.db.claim_task()
         self.assertEqual(task["kind"], "regenerate")
-        self.db.complete_task(task["id"], {clip: {"hook": "hook baru", "caption": "caption baru"}})
+        self.db.mark_file(clip, "preview.mp4")
+        self.db.complete_task(task["id"], task["lease"], {clip: {"hook": "hook baru", "caption": "caption baru"}})
         got = self.db.get_clip(clip)
         self.assertEqual((got["status"], got["hook"], got["caption"]), ("ready_for_review", "hook baru", "caption baru"))
 
@@ -249,8 +286,8 @@ class Queue(unittest.TestCase):
         self.db.review(clip, {"action": "edit", "edit": {"hook": "baru"}})
         task = self.db.claim_task()
         self.db.review(clip, {"action": "reject"})
-        self.db.mark_file(clip, "preview.mp4")
-        self.db.complete_task(task["id"], {})
+        with self.assertRaises(KeyError):  # the render was cancelled with the rejection
+            self.db.complete_task(task["id"], task["lease"], {})
         self.assertEqual(self.db.get_clip(clip)["status"], "rejected")
 
     def test_worker_heartbeat(self):
@@ -277,6 +314,166 @@ class Queue(unittest.TestCase):
         self.assertTrue((media / job_b / clip_b / "preview.mp4").exists())
         self.assertIsNone(self.db.get_clip(clip_c))
         self.assertFalse((media / job_c / clip_c).exists())
+
+    def claimed_process(self, now=1000.0):
+        job = self.db.create_job(self.params, now=now)
+        return job, self.db.claim_task(now=now)
+
+    def test_old_worker_is_fenced_out_after_a_requeue(self):
+        job, first = self.claimed_process(now=0)
+        stale = self.db.add_clip(first["id"], first["lease"], {"title": "lama"}, now=1)
+        second = self.db.claim_task(now=klip_db.STALE_CLAIM_S + 5)
+        self.assertEqual((second["id"], second["attempt"]), (first["id"], 2))
+        self.assertNotEqual(second["lease"], first["lease"])
+        self.assertIsNone(self.db.get_clip(stale))  # clips of the abandoned attempt are dropped
+        with self.assertRaises(KeyError):
+            self.db.add_clip(first["id"], first["lease"], {"title": "dobel"})
+        with self.assertRaises(KeyError):
+            self.db.complete_task(first["id"], first["lease"], {})
+        with self.assertRaises(KeyError):
+            self.db.fail_task(first["id"], first["lease"], "x", "y")
+        self.assertFalse(self.db.progress(first["id"], first["lease"], "rendering", 0.1))
+        self.assertTrue(self.db.progress(second["id"], second["lease"], "rendering", 0.1))
+
+    def test_progress_renews_the_claim(self):
+        _, task = self.claimed_process(now=0)
+        self.assertTrue(self.db.progress(task["id"], task["lease"], "transcribing", 0.2, now=klip_db.STALE_CLAIM_S - 10))
+        self.assertIsNone(self.db.claim_task(now=klip_db.STALE_CLAIM_S + 100))  # renewed, so still claimed
+        self.assertTrue(self.db.progress(task["id"], task["lease"], "rendering", 0.5, now=klip_db.STALE_CLAIM_S + 100))
+
+    def test_failed_process_drops_its_partial_clips(self):
+        job, task = self.claimed_process()
+        self.db.add_clip(task["id"], task["lease"], {"title": "setengah"})
+        self.db.fail_task(task["id"], task["lease"], "render_error", "ffmpeg mati")
+        self.assertEqual(self.db.get_job(job)["clips"], [])
+
+    def test_rejected_clip_cancels_its_tasks_and_cannot_block_the_queue(self):
+        _, clip = self.ready_clip(now=0)
+        self.db.review(clip, {"action": "regenerate"}, now=1)
+        self.db.review(clip, {"action": "reject"}, now=2)
+        self.assertIsNone(self.db.claim_task(now=3))
+
+    def test_orphan_task_is_skipped(self):
+        _, clip = self.ready_clip(now=0)
+        self.db.review(clip, {"action": "regenerate"}, now=1)
+        with self.db.conn() as c:
+            c.execute("pragma foreign_keys=off")
+            c.execute("delete from clips where id=?", (clip,))
+        self.db.create_job(self.params, now=2)
+        self.assertEqual(self.db.claim_task(now=3)["kind"], "process")
+
+    def test_late_failure_does_not_overwrite_rejection(self):
+        _, clip = self.ready_clip(now=0)
+        self.db.review(clip, {"action": "edit", "edit": {"hook": "x"}}, now=1)
+        task = self.db.claim_task(now=2)
+        self.db.review(clip, {"action": "reject"}, now=3)
+        with self.assertRaises(KeyError):  # cancelled, so the lease no longer works
+            self.db.fail_task(task["id"], task["lease"], "boom", "x")
+        self.assertEqual(self.db.get_clip(clip)["status"], "rejected")
+
+    def test_edit_after_approve_cancels_the_old_final_render(self):
+        _, clip = self.ready_clip()
+        self.db.review(clip, {"action": "approve"})
+        old = self.db.claim_task()
+        self.db.review(clip, {"action": "edit", "edit": {"hook": "baru"}})
+        with self.assertRaises(KeyError):
+            self.db.complete_task(old["id"], old["lease"], {})
+        new = self.db.claim_task()
+        self.assertFalse(new["payload"]["final"])
+        self.db.mark_file(clip, "preview.mp4")
+        self.db.complete_task(new["id"], new["lease"], {clip: {"clipspec": {"v": 2}}})
+        got = self.db.get_clip(clip)
+        self.assertEqual((got["status"], got["files"], got["version"]), ("ready_for_review", ["preview.mp4"], 2))
+
+    def test_render_completion_needs_its_output(self):
+        _, clip = self.ready_clip()
+        self.db.review(clip, {"action": "approve"})
+        task = self.db.claim_task()
+        self.db.complete_task(task["id"], task["lease"], {})  # no final.mp4 uploaded
+        got = self.db.get_clip(clip)
+        self.assertEqual((got["status"], got["error_msg"] is not None), ("render_failed", True))
+        self.db.review(clip, {"action": "edit", "edit": {"hook": "ulang"}})
+        task = self.db.claim_task()
+        self.db.complete_task(task["id"], task["lease"], {clip: {"clipspec": {}}})  # no new preview
+        self.assertEqual(self.db.get_clip(clip)["status"], "render_failed")
+
+    def test_edit_render_must_return_clipspec(self):
+        _, clip = self.ready_clip()
+        self.db.review(clip, {"action": "edit", "edit": {"hook": "baru"}})
+        task = self.db.claim_task()
+        self.db.mark_file(clip, "preview.mp4")
+        self.db.complete_task(task["id"], task["lease"], {})
+        self.assertEqual(self.db.get_clip(clip)["status"], "render_failed")
+
+    def test_updates_cannot_touch_other_clips(self):
+        job, task = self.claimed_process()
+        a = self.db.add_clip(task["id"], task["lease"], {"title": "A", "hook": "ha"})
+        b = self.db.add_clip(task["id"], task["lease"], {"title": "B", "hook": "hb"})
+        for clip in (a, b):
+            self.db.mark_file(clip, "preview.mp4")
+        self.db.complete_task(task["id"], task["lease"], {})
+        self.db.review(a, {"action": "regenerate"})
+        regen = self.db.claim_task()
+        self.db.mark_file(a, "preview.mp4")
+        self.db.complete_task(regen["id"], regen["lease"], {b: {"hook": "diubah"}, a: {"hook": "ok"}})
+        self.assertEqual((self.db.get_clip(a)["hook"], self.db.get_clip(b)["hook"]), ("ok", "hb"))
+
+    def test_list_jobs_omits_clipspec(self):
+        _, task = self.claimed_process()
+        clip = self.db.add_clip(task["id"], task["lease"], {"title": "k", "clipspec": {"big": "x" * 1000}})
+        self.assertEqual(self.db.list_jobs()[0]["clips"][0]["clipspec"], {})
+
+    def test_create_job_enforces_the_cap_atomically(self):
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(self.db.create_job(self.params, cap=3)))
+                   for _ in range(8)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(sum(r is not None for r in results), 3)
+
+    def test_retry_failed_job(self):
+        job, task = self.claimed_process()
+        self.db.fail_task(task["id"], task["lease"], "fetch_error", "x")
+        self.assertTrue(self.db.retry_job(job))
+        got = self.db.get_job(job)
+        self.assertEqual((got["status"], got["error_code"]), ("queued", None))
+        self.assertEqual(self.db.claim_task()["job_id"], job)
+        self.assertFalse(self.db.retry_job(job))  # not failed anymore: no duplicate task
+        self.assertFalse(self.db.retry_job("nope12345"))
+
+    def test_clip_count_per_job_is_capped(self):
+        _, task = self.claimed_process()
+        for _ in range(klip_db.MAX_CLIPS_PER_JOB):
+            self.db.add_clip(task["id"], task["lease"], {"title": "k"})
+        with self.assertRaises(ValueError):
+            self.db.add_clip(task["id"], task["lease"], {"title": "terlalu banyak"})
+
+    def test_review_rejects_a_stale_version(self):
+        _, clip = self.ready_clip()
+        with self.assertRaises(klip_db.Conflict):
+            self.db.review(clip, {"action": "approve", "version": 9})
+        self.assertEqual(self.db.get_clip(clip)["status"], "ready_for_review")
+        self.db.review(clip, {"action": "approve", "version": 1})
+
+    def test_final_render_cannot_change_reviewed_text(self):
+        _, clip = self.ready_clip()
+        self.db.review(clip, {"action": "approve"})
+        task = self.db.claim_task()
+        self.db.mark_file(clip, "final.mp4")
+        self.db.complete_task(task["id"], task["lease"], {clip: {"hook": "diam-diam diganti", "lines": [
+            {"id": "l1", "text": "lain", "start": 0, "end": 1}]}})
+        got = self.db.get_clip(clip)
+        self.assertEqual((got["hook"], got["lines"][0]["text"]), ("h", "halo"))
+
+    def test_publish_runs_the_move_inside_the_lease_check(self):
+        _, task = self.claimed_process()
+        clip = self.db.add_clip(task["id"], task["lease"], {"title": "k"})
+        moved = []
+        self.db.publish_file(task["id"], task["lease"], clip, "preview.mp4", lambda: moved.append(1))
+        self.assertEqual(moved, [1])
+        with self.assertRaises(KeyError):
+            self.db.publish_file(task["id"], "salah", clip, "thumb.jpg", lambda: moved.append(2))
+        self.assertEqual(moved, [1])  # a stale lease never reaches the file move
 
     def test_count_active_jobs(self):
         self.db.create_job(self.params)

@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-klip-studio-design.md`
 
-**Verified draft:** all code for this plan already exists and passes 43 tests locally and on the VPS (Python 3.8.10). It is stored beside this plan in `2026-12-11-klip-studio-queue.assets/`. Tasks below install it piece by piece, test first, so each reviewer gate sees one concern. Do not rewrite the code; if a test fails after copying, the copy is wrong.
+**Verified draft:** all code for this plan already exists and passes 75 tests locally and on the VPS (Python 3.8.10). It is stored beside this plan in `2026-12-11-klip-studio-queue.assets/`. Tasks below install it piece by piece, test first, so each reviewer gate sees one concern. Do not rewrite the code; if a test fails after copying, the copy is wrong.
 
 ## Global Constraints
 
@@ -132,7 +132,7 @@ git commit -m "docs: add klip studio spec and plan"
 - [ ] **Step 3:** Push `feat/klip-studio` with `~/.local/bin/git-push-notify`, then fetch and check it out in that directory.
 - [ ] **Step 4:** Create the token without printing it, in the unit's environment file: `grep -q '^KLIP_WORKER_TOKEN=' ENVFILE || printf 'KLIP_WORKER_TOKEN=%s\n' "$(openssl rand -hex 32)" >> ENVFILE; chmod 600 ENVFILE`.
 - [ ] **Step 5:** Test, then restart only if the tests passed: `set -o pipefail; python3 -m unittest test_klip test_klip_http && sudo systemctl restart modelhub`.
-- [ ] **Step 6:** Verify after restart: `curl -fsS -o /dev/null localhost:8095/klip`, `curl -fsS localhost:8095/api/klip/jobs` returns JSON, and a claim with the real token returns `{"task": null}` (token read from the env file inside the shell, never echoed) while a wrong token returns 401.
+- [ ] **Step 6:** Verify after restart without touching the queue (never claim a real task as a smoke test): `curl -fsS -o /dev/null localhost:8095/klip`; `curl -fsS localhost:8095/api/klip/jobs` returns JSON; with the real token (read from the env file inside the shell, never echoed) an upload to a bogus clip id answers 404, with a wrong token 401. Then on the phone over the tailnet URL: create a job, check the "worker offline" banner, and later play, edit, approve, download and copy a caption of a real clip.
 - [ ] **Step 7:** Roll back (restore the backup and restart) if any check fails.
 
 ## Worker API contract (for Plan 2)

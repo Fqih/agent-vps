@@ -149,6 +149,25 @@ class Hardening(Http):
         status, _, _ = self.call("PUT", "/api/klip/worker/clips/%s/files/preview.mp4" % clip_id, raw=b"x")
         self.assertEqual(status, 404)
 
+    def test_progress_must_be_a_real_fraction(self):
+        self.make_job()
+        _, claim = self.js("POST", "/api/klip/worker/claim", {})
+        task = claim["task"]
+        for raw in (b'{"lease": "%s", "stage": "rendering", "progress": 1e400}', b'{"lease": "%s", "stage": "rendering", "progress": 7}',
+                    b'{"lease": "%s", "stage": "rendering", "progress": -1}'):
+            status, _ = self.js("POST", "/api/klip/worker/tasks/%s/progress" % task["id"],
+                                raw=raw % task["lease"].encode(), headers={"Content-Type": "application/json"})
+            self.assertEqual(status, 400, raw)
+
+    def test_stale_upload_cannot_clobber_a_newer_file(self):
+        job_id = self.make_job()
+        _, clip_id = self.process(job_id)
+        self.upload(clip_id, "preview.mp4", b"NEW-PREVIEW")
+        old = dict(self.task, lease="lease-lama")
+        self.assertEqual(self.upload(clip_id, "preview.mp4", b"OLD", task=old)[0], 404)
+        path = klip_routes.media() / klip_routes.db().get_clip(clip_id)["job_id"] / clip_id / "preview.mp4"
+        self.assertEqual(path.read_bytes(), b"NEW-PREVIEW")
+
     def test_stalled_clients_time_out(self):
         self.assertEqual(server.Handler.timeout, 60)
 

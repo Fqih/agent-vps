@@ -120,6 +120,22 @@ class StrictValues(unittest.TestCase):
         self.assertIsNone(klip.parse_range("bytes=5-2", 10))
 
 
+class Limits(unittest.TestCase):
+    def test_clipspec_must_be_finite_and_lines_bounded(self):
+        with self.assertRaises(ValueError):
+            klip.parse_clip_meta({"clipspec": {"x": float("inf")}})
+        with self.assertRaises(ValueError):
+            klip.parse_clip_meta({"lines": [{"id": "a%d" % i, "text": "x", "start": 0, "end": 1}
+                                            for i in range(klip.MAX_LINES + 1)]})
+        with self.assertRaises(ValueError):
+            klip.parse_clip_meta({"lines": [{"id": "a", "text": "x" * (klip.MAX_LINE + 1), "start": 0, "end": 1}]})
+
+    def test_review_may_carry_the_seen_version(self):
+        self.assertEqual(klip.parse_review({"action": "approve", "version": 3})["version"], 3)
+        with self.assertRaises(ValueError):
+            klip.parse_review({"action": "approve", "version": "3"})
+
+
 class Helpers(unittest.TestCase):
     def test_valid_id_and_slug(self):
         self.assertTrue(klip.valid_id("abc_DEF-123"))
@@ -424,6 +440,40 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.db.claim_task()["job_id"], job)
         self.assertFalse(self.db.retry_job(job))  # not failed anymore: no duplicate task
         self.assertFalse(self.db.retry_job("nope12345"))
+
+    def test_clip_count_per_job_is_capped(self):
+        _, task = self.claimed_process()
+        for _ in range(klip_db.MAX_CLIPS_PER_JOB):
+            self.db.add_clip(task["id"], task["lease"], {"title": "k"})
+        with self.assertRaises(ValueError):
+            self.db.add_clip(task["id"], task["lease"], {"title": "terlalu banyak"})
+
+    def test_review_rejects_a_stale_version(self):
+        _, clip = self.ready_clip()
+        with self.assertRaises(klip_db.Conflict):
+            self.db.review(clip, {"action": "approve", "version": 9})
+        self.assertEqual(self.db.get_clip(clip)["status"], "ready_for_review")
+        self.db.review(clip, {"action": "approve", "version": 1})
+
+    def test_final_render_cannot_change_reviewed_text(self):
+        _, clip = self.ready_clip()
+        self.db.review(clip, {"action": "approve"})
+        task = self.db.claim_task()
+        self.db.mark_file(clip, "final.mp4")
+        self.db.complete_task(task["id"], task["lease"], {clip: {"hook": "diam-diam diganti", "lines": [
+            {"id": "l1", "text": "lain", "start": 0, "end": 1}]}})
+        got = self.db.get_clip(clip)
+        self.assertEqual((got["hook"], got["lines"][0]["text"]), ("h", "halo"))
+
+    def test_publish_runs_the_move_inside_the_lease_check(self):
+        _, task = self.claimed_process()
+        clip = self.db.add_clip(task["id"], task["lease"], {"title": "k"})
+        moved = []
+        self.db.publish_file(task["id"], task["lease"], clip, "preview.mp4", lambda: moved.append(1))
+        self.assertEqual(moved, [1])
+        with self.assertRaises(KeyError):
+            self.db.publish_file(task["id"], "salah", clip, "thumb.jpg", lambda: moved.append(2))
+        self.assertEqual(moved, [1])  # a stale lease never reaches the file move
 
     def test_count_active_jobs(self):
         self.db.create_job(self.params)

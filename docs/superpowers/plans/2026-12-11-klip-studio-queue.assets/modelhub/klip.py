@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from urllib.parse import parse_qs, urlparse
 
@@ -17,8 +18,8 @@ FILE_TYPES = {"mp4": "video/mp4", "jpg": "image/jpeg", "ass": "text/plain; chars
 PRESETS = ("karaoke_bold", "pop_word")
 STAGES = ("fetching", "transcribing", "analyzing", "rendering")
 ACTIONS = ("approve", "reject", "regenerate", "edit")
-MAX_URL, MAX_NOTE, MAX_TITLE, MAX_HOOK, MAX_CAPTION, MAX_LINE = 300, 500, 200, 120, 2200, 120
-MAX_LINES, MAX_TAGS, MAX_SPEC = 200, 30, 200_000
+MAX_URL, MAX_NOTE, MAX_TITLE, MAX_HOOK, MAX_CAPTION, MAX_LINE = 300, 500, 200, 120, 2200, 60
+MAX_LINES, MAX_TAGS, MAX_SPEC = 120, 30, 200_000
 
 
 def valid_id(value) -> bool:
@@ -93,20 +94,30 @@ def _tags(value) -> list:
     return list(value)
 
 
+def _finite(number) -> bool:
+    return not isinstance(number, bool) and isinstance(number, (int, float)) and math.isfinite(number)
+
+
 def _lines(value, times: bool) -> list:
     if not isinstance(value, list) or not 0 < len(value) <= MAX_LINES:
         raise ValueError("lines harus daftar 1-%d baris" % MAX_LINES)
     out = []
+    seen = set()
     for line in value:
         if not isinstance(line, dict) or not isinstance(line.get("id"), str) or not LOCAL_ID_RE.fullmatch(line["id"]):
             raise ValueError("lines[].id tidak valid")
+        if line["id"] in seen:
+            raise ValueError("lines[].id harus unik")
+        seen.add(line["id"])
         item = {"id": line["id"], "text": _text(line.get("text"), "lines[].text", MAX_LINE)}
         if times:
             for key in ("start", "end"):
                 number = line.get(key)
-                if isinstance(number, bool) or not isinstance(number, (int, float)) or number < 0:
+                if not _finite(number) or number < 0:
                     raise ValueError("lines[].%s harus angka >= 0" % key)
                 item[key] = float(number)
+            if item["end"] < item["start"]:
+                raise ValueError("lines[].end harus >= start")
         out.append(item)
     return out
 
@@ -114,8 +125,13 @@ def _lines(value, times: bool) -> list:
 def parse_review(body) -> dict:
     if not isinstance(body, dict) or body.get("action") not in ACTIONS:
         raise ValueError("action harus salah satu dari: " + ", ".join(ACTIONS))
+    seen = {}
+    if "version" in body:
+        if isinstance(body["version"], bool) or not isinstance(body["version"], int) or body["version"] < 1:
+            raise ValueError("version harus bilangan bulat >= 1")
+        seen["version"] = body["version"]
     if body["action"] != "edit":
-        return {"action": body["action"]}
+        return dict(seen, action=body["action"])
     edit = {}
     if "hook" in body:
         edit["hook"] = _text(body["hook"], "hook", MAX_HOOK)
@@ -127,7 +143,7 @@ def parse_review(body) -> dict:
         edit["lines"] = _lines(body["lines"], times=False)
     if not edit:
         raise ValueError("edit butuh minimal satu dari: hook, caption, hashtags, lines")
-    return {"action": "edit", "edit": edit}
+    return dict(seen, action="edit", edit=edit)
 
 
 def parse_clip_meta(body) -> dict:
@@ -147,13 +163,17 @@ def parse_clip_meta(body) -> dict:
         meta["lines"] = _lines(body["lines"], times=True)
     if "duration" in body:
         seconds = body["duration"]
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 600:
+        if not _finite(seconds) or not 0 < seconds <= 600:
             raise ValueError("duration harus angka 0-600 detik")
         meta["duration"] = float(seconds)
     if "clipspec" in body:
         spec = body["clipspec"]
-        if not isinstance(spec, dict) or len(json.dumps(spec)) > MAX_SPEC:
-            raise ValueError("clipspec harus objek maks %d byte" % MAX_SPEC)
+        try:
+            too_big = not isinstance(spec, dict) or len(json.dumps(spec, allow_nan=False)) > MAX_SPEC
+        except (ValueError, TypeError, RecursionError):
+            too_big = True  # NaN/Infinity or something that is not JSON
+        if too_big:
+            raise ValueError("clipspec harus objek JSON yang valid maks %d byte" % MAX_SPEC)
         meta["clipspec"] = spec
     return meta
 
@@ -173,7 +193,9 @@ def parse_range(header, size: int):
         return (max(0, size - count), size - 1)
     start = int(first)
     end = size - 1 if last == "" else min(int(last), size - 1)
-    if start >= size or end < start:
+    if last != "" and int(last) < start:
+        return None  # RFC 9110: last < first is invalid, so the header is ignored
+    if start >= size:
         raise ValueError("range tidak terpenuhi")
     return (start, end)
 

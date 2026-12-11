@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from urllib.parse import parse_qs, urlparse
 
@@ -93,20 +94,30 @@ def _tags(value) -> list:
     return list(value)
 
 
+def _finite(number) -> bool:
+    return not isinstance(number, bool) and isinstance(number, (int, float)) and math.isfinite(number)
+
+
 def _lines(value, times: bool) -> list:
     if not isinstance(value, list) or not 0 < len(value) <= MAX_LINES:
         raise ValueError("lines harus daftar 1-%d baris" % MAX_LINES)
     out = []
+    seen = set()
     for line in value:
         if not isinstance(line, dict) or not isinstance(line.get("id"), str) or not LOCAL_ID_RE.fullmatch(line["id"]):
             raise ValueError("lines[].id tidak valid")
+        if line["id"] in seen:
+            raise ValueError("lines[].id harus unik")
+        seen.add(line["id"])
         item = {"id": line["id"], "text": _text(line.get("text"), "lines[].text", MAX_LINE)}
         if times:
             for key in ("start", "end"):
                 number = line.get(key)
-                if isinstance(number, bool) or not isinstance(number, (int, float)) or number < 0:
+                if not _finite(number) or number < 0:
                     raise ValueError("lines[].%s harus angka >= 0" % key)
                 item[key] = float(number)
+            if item["end"] < item["start"]:
+                raise ValueError("lines[].end harus >= start")
         out.append(item)
     return out
 
@@ -147,7 +158,7 @@ def parse_clip_meta(body) -> dict:
         meta["lines"] = _lines(body["lines"], times=True)
     if "duration" in body:
         seconds = body["duration"]
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 600:
+        if not _finite(seconds) or not 0 < seconds <= 600:
             raise ValueError("duration harus angka 0-600 detik")
         meta["duration"] = float(seconds)
     if "clipspec" in body:
@@ -173,7 +184,9 @@ def parse_range(header, size: int):
         return (max(0, size - count), size - 1)
     start = int(first)
     end = size - 1 if last == "" else min(int(last), size - 1)
-    if start >= size or end < start:
+    if last != "" and int(last) < start:
+        return None  # RFC 9110: last < first is invalid, so the header is ignored
+    if start >= size:
         raise ValueError("range tidak terpenuhi")
     return (start, end)
 

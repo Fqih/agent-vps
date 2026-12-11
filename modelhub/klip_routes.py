@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -23,6 +24,10 @@ CHUNK = 1024 * 1024
 LOW_DISK_BYTES = 5 * 1024 ** 3
 MIN_UPLOAD_DISK_BYTES = 1024 ** 3
 _state = {"db": None, "media": None}
+_BAD = object()  # _body already sent the error reply
+_inflight = {"bytes": 0}
+_inflight_lock = threading.Lock()
+_cleaned_uploads = 0
 
 
 def configure(db_path=None, media_dir=None) -> None:
@@ -47,16 +52,22 @@ def owns(path: str) -> bool:
 
 
 def _body(h, limit: int = 200_000):
-    """Parsed JSON body, or None after an error reply has been sent."""
+    """Parsed JSON object, or _BAD after an error reply has been sent."""
     try:
-        return h.read_json(limit)
+        body = h.read_json(limit)
     except PermissionError as err:
         h.send_json(415, {"error": str(err)})
+        return _BAD
     except OverflowError as err:
         h.send_json(413, {"error": str(err)})
+        return _BAD
     except ValueError:
-        h.send_json(400, {"error": "body bukan JSON"})
-    return None
+        h.send_json(400, {"error": "body bukan JSON yang valid"})
+        return _BAD
+    if not isinstance(body, dict):
+        h.send_json(400, {"error": "body harus objek JSON"})
+        return _BAD
+    return body
 
 
 def clip_view(clip: dict) -> dict:
@@ -88,15 +99,29 @@ def jobs_list(h, match, query: str) -> None:
 
 def jobs_create(h, match, query: str) -> None:
     body = _body(h)
-    if body is None:
+    if body is _BAD:
         return
     try:
         params = klip.parse_job(body)
     except ValueError as err:
         return h.send_json(400, {"error": str(err)})
-    if db().count_active_jobs() >= MAX_ACTIVE_JOBS:
+    job_id = db().create_job(params, cap=MAX_ACTIVE_JOBS)
+    if job_id is None:
         return h.send_json(429, {"error": "antrean penuh (maks %d job aktif)" % MAX_ACTIVE_JOBS})
-    h.send_json(201, {"id": db().create_job(params)})
+    h.send_json(201, {"id": job_id})
+
+
+def jobs_retry(h, match, query: str) -> None:
+    if _body(h) is _BAD:
+        return
+    result = db().retry_job(match.group("id"), cap=MAX_ACTIVE_JOBS)
+    if result is None:
+        return h.send_json(429, {"error": "antrean penuh (maks %d job aktif)" % MAX_ACTIVE_JOBS})
+    if db().get_job(match.group("id")) is None:
+        return h.send_json(404, {"error": "job tidak ditemukan"})
+    if not result:
+        return h.send_json(409, {"error": "hanya job gagal yang bisa diulang"})
+    h.send_json(200, {"ok": True})
 
 
 def jobs_get(h, match, query: str) -> None:
@@ -108,31 +133,37 @@ def jobs_get(h, match, query: str) -> None:
 
 def clip_review(h, match, query: str) -> None:
     body = _body(h)
-    if body is None:
+    if body is _BAD:
         return
     try:
         clip = db().review(match.group("id"), klip.parse_review(body))
     except KeyError:
         return h.send_json(404, {"error": "klip tidak ditemukan"})
+    except klip_db.Conflict as err:
+        return h.send_json(409, {"error": str(err)})
     except ValueError as err:
-        return h.send_json(409 if "berstatus" in str(err) else 400, {"error": str(err)})
+        return h.send_json(400, {"error": str(err)})
     h.send_json(200, {"clip": clip_view(clip)})
 
 
 def media_get(h, match, query: str) -> None:
     clip_id, name = match.group("id"), match.group("name")
     clip = db().get_clip(clip_id)
-    path = media() / clip["job_id"] / clip_id / name if clip and name in klip.FILES else None
-    if path is None or not path.is_file():
+    if clip is None or name not in klip.FILES or name not in clip["files"] or clip["status"] == "rejected":
         return h.send_json(404, {"error": "file tidak ditemukan"})
-    download = None
-    if "download=1" in query.split("&"):
-        download = "%s-%s" % (klip.slug(clip["title"]), name)
-    send_file(h, path, klip.FILE_TYPES[name.rsplit(".", 1)[1]], download)
+    try:
+        handle = open(str(media() / clip["job_id"] / clip_id / name), "rb")
+    except OSError:
+        return h.send_json(404, {"error": "file tidak ditemukan"})
+    with handle:
+        download = None
+        if "download=1" in query.split("&"):
+            download = "%s-%s" % (klip.slug(clip["title"]), name)
+        send_file(h, handle, klip.FILE_TYPES[name.rsplit(".", 1)[1]], download)
 
 
-def send_file(h, path: Path, kind: str, download=None) -> None:
-    size = path.stat().st_size
+def send_file(h, handle, kind: str, download=None) -> None:
+    size = os.fstat(handle.fileno()).st_size  # same descriptor we stream from, so headers match the bytes
     try:
         span = klip.parse_range(h.headers.get("Range"), size)
     except ValueError:
@@ -144,6 +175,7 @@ def send_file(h, path: Path, kind: str, download=None) -> None:
     start, end = span if span else (0, size - 1)
     h.send_response(206 if span else 200)
     h.send_header("Content-Type", kind)
+    h.send_header("X-Content-Type-Options", "nosniff")
     h.send_header("Accept-Ranges", "bytes")
     h.send_header("Content-Length", str(max(0, end - start + 1)))
     if span:
@@ -155,16 +187,15 @@ def send_file(h, path: Path, kind: str, download=None) -> None:
     if size == 0:
         return
     try:
-        with open(str(path), "rb") as f:
-            f.seek(start)
-            left = end - start + 1
-            while left > 0:
-                chunk = f.read(min(CHUNK, left))
-                if not chunk:
-                    break
-                h.wfile.write(chunk)
-                left -= len(chunk)
-    except (BrokenPipeError, ConnectionResetError):
+        handle.seek(start)
+        left = end - start + 1
+        while left > 0:
+            chunk = handle.read(min(CHUNK, left))
+            if not chunk:
+                break
+            h.wfile.write(chunk)
+            left -= len(chunk)
+    except (BrokenPipeError, ConnectionResetError, TimeoutError):
         log.info("client closed the media stream")
 
 
@@ -172,6 +203,7 @@ ID = r"(?P<id>[A-Za-z0-9_-]{6,40})"
 BROWSER = (
     ("GET", re.compile(r"/api/klip/jobs"), jobs_list),
     ("POST", re.compile(r"/api/klip/jobs"), jobs_create),
+    ("POST", re.compile(r"/api/klip/jobs/" + ID + "/retry"), jobs_retry),
     ("GET", re.compile(r"/api/klip/jobs/" + ID), jobs_get),
     ("POST", re.compile(r"/api/klip/clips/" + ID + "/review"), clip_review),
     ("GET", re.compile(r"/media/klip/" + ID + r"/(?P<name>[a-z0-9.]{1,20})"), media_get),
@@ -182,73 +214,84 @@ WORKER = ()  # filled in by the worker task
 
 
 def w_claim(h, match, query: str) -> None:
-    if _body(h) is None:
+    if _body(h) is _BAD:
         return
     h.send_json(200, {"task": db().claim_task()})
 
 
+def _lease(body):
+    lease = body.get("lease")
+    return lease if isinstance(lease, str) else ""
+
+
 def w_progress(h, match, query: str) -> None:
     body = _body(h)
-    if body is None:
+    if body is _BAD:
         return
     stage, fraction, title = (body.get("stage"), body.get("progress"), body.get("title"))
     if (stage not in klip.STAGES or isinstance(fraction, bool) or not isinstance(fraction, (int, float))
-            or not (title is None or (isinstance(title, str) and 0 < len(title) <= klip.MAX_TITLE))):
+            or fraction != fraction or not (title is None or (isinstance(title, str) and 0 < len(title) <= klip.MAX_TITLE))):
         return h.send_json(400, {"error": "stage, progress (0-1) atau title tidak valid"})
-    if not db().progress(match.group("id"), stage, float(fraction), title):
-        return h.send_json(404, {"error": "tugas tidak aktif"})
+    if not db().progress(match.group("id"), _lease(body), stage, float(fraction), title):
+        return h.send_json(404, {"error": "tugas tidak aktif atau lease salah"})
     h.send_json(200, {"ok": True})
 
 
 def w_add_clip(h, match, query: str) -> None:
     body = _body(h, MAX_CLIP_BODY)
-    if body is None:
+    if body is _BAD:
         return
     try:
-        clip_id = db().add_clip(match.group("id"), klip.parse_clip_meta(body))
+        clip_id = db().add_clip(match.group("id"), _lease(body), klip.parse_clip_meta(body))
     except ValueError as err:
         return h.send_json(400, {"error": str(err)})
     except KeyError:
-        return h.send_json(404, {"error": "tugas process tidak aktif"})
+        return h.send_json(404, {"error": "tugas process tidak aktif atau lease salah"})
     h.send_json(201, {"id": clip_id})
 
 
 def w_complete(h, match, query: str) -> None:
     body = _body(h, MAX_CLIP_BODY)
-    if body is None:
+    if body is _BAD:
         return
     try:
-        items = body.get("clips", []) if isinstance(body, dict) else None
+        items = body.get("clips", [])
         if not isinstance(items, list) or not all(isinstance(i, dict) and klip.valid_id(i.get("id")) for i in items):
             raise ValueError("clips harus daftar objek dengan id")
         updates = {item["id"]: klip.parse_clip_meta(item) for item in items}
-        db().complete_task(match.group("id"), updates)
+        db().complete_task(match.group("id"), _lease(body), updates)
     except ValueError as err:
         return h.send_json(400, {"error": str(err)})
     except KeyError:
-        return h.send_json(404, {"error": "tugas tidak aktif"})
+        return h.send_json(404, {"error": "tugas tidak aktif atau lease salah"})
     h.send_json(200, {"ok": True})
 
 
 def w_fail(h, match, query: str) -> None:
     body = _body(h)
-    if body is None:
+    if body is _BAD:
         return
-    code, msg = (body.get("code"), body.get("msg")) if isinstance(body, dict) else (None, None)
+    code, msg = body.get("code"), body.get("msg")
     if not (isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,40}", code) and isinstance(msg, str)):
         return h.send_json(400, {"error": "code (a-z0-9_) dan msg wajib teks"})
     try:
-        db().fail_task(match.group("id"), code, msg[:500])
+        db().fail_task(match.group("id"), _lease(body), code, msg[:500])
     except KeyError:
-        return h.send_json(404, {"error": "tugas tidak aktif"})
+        return h.send_json(404, {"error": "tugas tidak aktif atau lease salah"})
     h.send_json(200, {"ok": True})
 
 
-def receive(h, dest: Path, limit: int) -> int:
+def _discard(path: Path) -> None:
+    global _cleaned_uploads
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    _cleaned_uploads += 1
+
+
+def receive(h, dest: Path, size: int) -> None:
     """Stream the request body into dest through a temp file; nothing is left behind on failure."""
-    size = int(h.headers.get("Content-Length") or 0)
-    if not 0 < size <= limit:
-        raise OverflowError("ukuran file harus 1 byte sampai %d MB" % (limit // 1024 // 1024))
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name("%s.%s.part" % (dest.name, klip_db.new_id()))
     try:
@@ -262,28 +305,44 @@ def receive(h, dest: Path, limit: int) -> int:
                 left -= len(chunk)
         os.replace(str(tmp), str(dest))
     except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+        _discard(tmp)
         raise
-    return size
 
 
 def w_upload(h, match, query: str) -> None:
     clip_id, name = match.group("id"), match.group("name")
+    task_id, lease = h.headers.get("X-Klip-Task") or "", h.headers.get("X-Klip-Lease") or ""
     clip = db().get_clip(clip_id)
-    if clip is None or name not in klip.FILES or clip["status"] == "rejected":
-        return h.send_json(404, {"error": "klip atau nama file tidak dikenal"})
-    if shutil.disk_usage(str(media())).free < MIN_UPLOAD_DISK_BYTES:
-        return h.send_json(507, {"error": "disk VPS hampir penuh"})
+    if (clip is None or name not in klip.FILES or clip["status"] == "rejected"
+            or not db().upload_ok(task_id, lease, clip_id)):
+        return h.send_json(404, {"error": "klip, nama file atau lease tidak dikenal"})
     try:
-        size = receive(h, media() / clip["job_id"] / clip_id / name, MAX_UPLOAD)
-    except OverflowError as err:
-        return h.send_json(413, {"error": str(err)})
-    except (ConnectionError, OSError, ValueError) as err:
-        return log.warning("upload %s/%s gagal: %s", clip_id, name, err)  # the client is gone or the request is bad
-    db().mark_file(clip_id, name)
+        size = int(h.headers.get("Content-Length") or 0)
+    except ValueError:
+        return h.send_json(400, {"error": "Content-Length tidak valid"})
+    if not 0 < size <= MAX_UPLOAD:
+        return h.send_json(413, {"error": "ukuran file harus 1 byte sampai %d MB" % (MAX_UPLOAD // 1024 // 1024)})
+    with _inflight_lock:  # concurrent uploads share one free-space budget
+        free = shutil.disk_usage(str(media())).free - _inflight["bytes"]
+        if free - size < MIN_UPLOAD_DISK_BYTES:
+            return h.send_json(507, {"error": "disk VPS hampir penuh"})
+        _inflight["bytes"] += size
+    dest = media() / clip["job_id"] / clip_id / name
+    try:
+        receive(h, dest, size)
+    except (ConnectionError, TimeoutError) as err:
+        return log.warning("upload %s/%s terputus: %s", clip_id, name, err)  # the client is gone, nobody to answer
+    except OSError as err:
+        log.error("upload %s/%s gagal menulis: %s", clip_id, name, err)
+        return h.send_json(507, {"error": "gagal menulis file di VPS"})
+    finally:
+        with _inflight_lock:
+            _inflight["bytes"] -= size
+    try:
+        db().publish_file(task_id, lease, clip_id, name)
+    except KeyError:
+        _discard(dest)  # the clip or the claim vanished while the body was arriving
+        return h.send_json(409, {"error": "klip atau claim sudah tidak berlaku"})
     h.send_json(200, {"bytes": size})
 
 

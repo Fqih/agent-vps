@@ -160,8 +160,13 @@ def validate(body: dict, models: list) -> dict:
     return out
 
 
+def _no_constant(name: str):
+    raise ValueError("JSON tidak boleh berisi " + name)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "modelhub"
+    timeout = 60  # a client that stalls mid-request must not hold a thread (or an upload's temp file) forever
 
     def log_message(self, fmt, *args):
         log.info("%s %s", self.address_string(), fmt % args)
@@ -218,12 +223,14 @@ class Handler(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length") or 0)
         if not 0 < size <= limit:
             raise OverflowError("request terlalu besar")
-        return json.loads(self.rfile.read(size))
+        return json.loads(self.rfile.read(size), parse_constant=_no_constant)
 
     def do_GET(self):
         if klip_routes.owns(self.path):
             return klip_routes.handle(self, "GET")
         path = self.path.split("?", 1)[0]
+        if path in ("/klip", "/klip.js") and not self.host_ok():
+            return self.send_json(403, {"error": "host tidak diizinkan"})
         if path in PAGES:
             name, kind = PAGES[path]
             return self.send(200, (HERE / name).read_bytes(), kind)

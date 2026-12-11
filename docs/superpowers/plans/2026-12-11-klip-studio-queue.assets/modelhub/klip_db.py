@@ -258,6 +258,8 @@ class Db:
             if "version" in parsed and parsed["version"] != clip["version"]:
                 raise Conflict("klip sudah berubah (versi %d), muat ulang halaman" % clip["version"])
             if action == "approve":
+                if "preview.mp4" not in json.loads(clip["files"] or "[]"):
+                    raise Conflict("klip belum punya preview, belum bisa di-approve")
                 c.execute("update clips set status='approved', reviewed_at=?, updated_at=? where id=?",
                           (now, now, clip_id))
                 _queue(c, "render", clip["job_id"], clip_id, {"final": True, "version": clip["version"]}, now)

@@ -83,7 +83,7 @@ function clipCard(clip) {
   const btns = el("div", { className: "btns" });
   const btn = (label, cls, fn) => btns.append(el("button", { type: "button", className: cls || "", textContent: label, onclick: fn }));
   if (editable) {
-    btn("Approve", "go", () => review(clip, "approve", {}, card));
+    if (clip.files["preview.mp4"]) btn("Approve", "go", () => review(clip, "approve", {}, card));
     btn("Simpan edit", "", () => {
       const edit = changedFields(clip, drafts.get(clip.id));
       if (!Object.keys(edit).length) { card.querySelector(".err").textContent = "Belum ada yang diubah"; return; }

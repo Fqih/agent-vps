@@ -221,7 +221,9 @@ class Queue(unittest.TestCase):
         self.db.fail_task(failing["id"], failing["lease"], "llm_error", "model down")
         row = self.db.get_clip(clip)
         self.assertEqual((row["status"], row["error_msg"]), ("render_failed", "model down"))
-        self.db.review(clip, {"action": "approve"})  # a failed clip can be retried
+        with self.assertRaises(klip_db.Conflict):  # regenerate cleared the preview, nothing to approve yet
+            self.db.review(clip, {"action": "approve"})
+        self.db.review(clip, {"action": "regenerate"})  # a failed clip can be retried
 
     def test_edit_updates_fields_bumps_version_and_queues_a_render(self):
         _, clip = self.ready_clip()

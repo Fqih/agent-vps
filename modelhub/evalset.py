@@ -22,8 +22,7 @@ def _word(text: str) -> str:
 
 def _three_words(reply: str) -> bool:
     words = reply.split()
-    colors = {"red", "yellow", "blue", "green", "cyan", "magenta"}
-    return re.fullmatch(r"[a-z]+ [a-z]+ [a-z]+", reply) is not None and len(set(words) & colors) == 3
+    return re.fullmatch(r"[a-z]+ [a-z]+ [a-z]+", reply) is not None and set(words) == {"red", "yellow", "blue"}
 
 
 def _json(reply: str) -> bool:

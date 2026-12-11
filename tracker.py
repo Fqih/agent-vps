@@ -59,8 +59,8 @@ def get(db: sqlite3.Connection, job_id: int) -> dict | None:
 def set_status(db: sqlite3.Connection, job_id: int, action: str, now: datetime | None = None) -> dict | None:
     now = now or datetime.now(timezone.utc)
     job = get(db, job_id)
-    if job is None or action not in {a for opts in NEXT.values() for _, a in opts}:
-        return None
+    if job is None or action not in {a for _, a in NEXT.get(job["status"], [])}:
+        return None  # stale button: the job already moved on
     remind = (now + FOLLOW_UP).isoformat()
     if action == "followup":
         db.execute("UPDATE jobs SET next_remind = ? WHERE id = ?", (remind, job_id))

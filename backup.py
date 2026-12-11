@@ -16,6 +16,7 @@ DBS = {
     "jobs-state": HOME / "hermes_automation" / "state.sqlite",  # job tracker, read-later, monitor state
     "tasks": HOME / "hermes_automation" / "tasks.sqlite",
     "ntfy-users": HOME / "ntfy" / "data" / "user.db",
+    "klip": HOME / ".local" / "state" / "modelhub" / "klip.sqlite",  # Klip Studio queue and review state
 }
 DEST = HOME / "backups"
 KEEP = 7
@@ -102,6 +103,7 @@ def main() -> int:
     day_dir = DEST / date.today().isoformat()
     day_dir.mkdir(parents=True, exist_ok=True)
     DEST.chmod(0o700)
+    (day_dir / "OK").unlink(missing_ok=True)  # a rerun that fails must not keep the earlier run marker
     failed = 0
     for name, src in DBS.items():
         try:
@@ -119,7 +121,10 @@ def main() -> int:
     except (OSError, subprocess.SubprocessError, sqlite3.Error, tarfile.TarError) as err:
         print(f"open-webui: GAGAL {err}", file=sys.stderr)
         failed += 1
-    for old in sorted(p for p in DEST.iterdir() if p.is_dir())[:-KEEP]:
+    # failed days must not push complete backups out of the retention window
+    complete = sorted(p for p in DEST.iterdir() if p.is_dir() and (p / "OK").exists())
+    keep = set(complete[-KEEP:]) | {day_dir}
+    for old in (p for p in DEST.iterdir() if p.is_dir() and p not in keep):
         shutil.rmtree(old)
     if failed:
         from digest import load_env  # only needed on failure

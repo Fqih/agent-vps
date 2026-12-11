@@ -1,4 +1,5 @@
 import json
+import socket
 import tempfile
 import threading
 import unittest
@@ -135,6 +136,11 @@ class Http(unittest.TestCase):
         self.assertEqual(self.post(f"{base}/agenda?token=rahasia", b"not json"), 400)
         self.assertEqual(self.post(f"{base}/agenda?token=rahasia", b"x" * 70000), 413)
         self.assertEqual(self.post(f"{base}/status?token=rahasia", b"{}"), 404)
+        host, port = base.split("//")[1].split(":")
+        for length in ("-1", "abc"):  # read(-1) would block until the client hangs up
+            with socket.create_connection((host, int(port.split("/")[0])), timeout=5) as s:
+                s.sendall(f"POST /agenda?token=rahasia HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n".encode())
+                self.assertIn(b" 400 ", s.recv(200).split(b"\r\n")[0])
         self.assertFalse(self.agenda.exists())
 
     def test_dashboard_and_task_page_escape_html(self):

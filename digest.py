@@ -185,6 +185,11 @@ def open_db() -> sqlite3.Connection:
     return db
 
 
+# Keys of items put in the message being built. They count as seen only once Telegram accepted it,
+# otherwise a failed delivery would hide items the owner never received.
+_to_mark_seen: list[str] = []
+
+
 def is_seen(db: sqlite3.Connection, keys: list[str]) -> bool:
     marks = ",".join("?" * len(keys))
     return db.execute(f"SELECT 1 FROM seen WHERE key IN ({marks}) LIMIT 1", keys).fetchone() is not None
@@ -312,8 +317,8 @@ def daily(env: dict, cfg: dict, db: sqlite3.Connection, now: datetime, dry_run: 
     jobs_text = filters.format_jobs(day, jobs, now, footer)
 
     if not dry_run:
-        mark_seen(db, [k for j in jobs for k in filters.job_keys(j)]
-                  + [filters.url_key(n["url"]) for n in news_id + news_tech])
+        _to_mark_seen.extend([k for j in jobs for k in filters.job_keys(j)]
+                             + [filters.url_key(n["url"]) for n in news_id + news_tech])
     return news_text, jobs_text, jobs
 
 
@@ -371,7 +376,7 @@ def weekly(env: dict, db: sqlite3.Connection, now: datetime, dry_run: bool) -> s
               for n, j in enumerate(jobs[:MAX_JOBS], 1)] or ["- tidak ada lowongan entry-mid yang masih buka"]
     lines.append(f"<i>{len(found)} hasil agent ({model}), {len(jobs)} lolos cek tanggal/level/link</i>")
     if not dry_run:
-        mark_seen(db, [k for j in jobs[:MAX_JOBS] for k in filters.job_keys(j)])
+        _to_mark_seen.extend(k for j in jobs[:MAX_JOBS] for k in filters.job_keys(j))
     return None, "\n".join(lines), jobs[:MAX_JOBS]
 
 
@@ -407,9 +412,10 @@ def main() -> int:
         ok = send(news_text, env) if news_text else True
         jenv = jobs_env(env)
         ok = send(jobs_text, jenv) and ok
-        send_job_picker(db, jenv, jobs)
         if not ok:
             raise RuntimeError("sebagian pesan gagal terkirim")
+        mark_seen(db, _to_mark_seen)
+        send_job_picker(db, jenv, jobs)
         if not weekly_mode:
             tracker.init(db)
             tracker.kv_set(db, "digest_sent", now.astimezone(WIB).date().isoformat())

@@ -116,7 +116,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "text/plain", "forbidden")
         if url.path != "/agenda":
             return self._send(404, "text/plain", "not found")
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            return self._send(400, "text/plain", "bad content-length")
+        if length < 0:
+            return self._send(400, "text/plain", "bad content-length")
         if length > MAX_BODY:
             return self._send(413, "text/plain", "too large")
         try:

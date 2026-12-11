@@ -43,6 +43,8 @@ class Checks(unittest.TestCase):
         words = next(i for i in evals.ITEMS if i["id"] == "three_words")
         self.assertFalse(evals.grade(words, "Red, yellow, blue."))
         self.assertFalse(evals.grade(words, "red yellow"))
+        self.assertFalse(evals.grade(words, "green cyan magenta"))
+        self.assertTrue(evals.grade(words, "red yellow blue"))
         js = next(i for i in evals.ITEMS if i["id"] == "json")
         self.assertFalse(evals.grade(js, '```json\n{"city": "Bandung", "year": 1810}\n```'))
         self.assertFalse(evals.grade(js, '{"city": "Bandung", "year": "1810"}'))

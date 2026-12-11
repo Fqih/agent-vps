@@ -486,7 +486,9 @@ class Pipe:
         full = f"{owner}/{name}"
         status_code, _ = await call("POST", "/user/repos", {"name": name, "private": True}, ok=(201, 422))
         if status_code == 422:  # exists already: commit on top of it
-            await call("GET", f"/repos/{full}")
+            existing = (await call("GET", f"/repos/{full}"))[1]
+            if existing.get("private") is not True:  # never push private conversation notes into a public repo
+                raise RuntimeError(f"repo {full} sudah ada dan bukan private, pakai nama lain")
         stamp = {"author": AUTHOR, "committer": AUTHOR}
         code, ref = await call("GET", f"/repos/{full}/git/ref/heads/main", ok=(200, 404, 409))
         if code != 200:  # empty repo: the Git data API needs one commit first

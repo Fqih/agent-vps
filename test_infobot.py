@@ -72,8 +72,15 @@ class Tracker(unittest.TestCase):
     def test_card_buttons_follow_status(self):
         _, buttons = tracker.card(tracker.set_status(self.db, self.jid, "dilamar", NOW))
         self.assertIn(f"st:{self.jid}:interview", [b["callback_data"] for b in buttons[0]])
+        tracker.set_status(self.db, self.jid, "interview", NOW)
         _, buttons = tracker.card(tracker.set_status(self.db, self.jid, "offer", NOW))
         self.assertEqual(buttons, [])
+
+    def test_stale_button_cannot_move_a_job_backwards(self):
+        tracker.set_status(self.db, self.jid, "dilamar", NOW)
+        tracker.set_status(self.db, self.jid, "interview", NOW)
+        self.assertIsNone(tracker.set_status(self.db, self.jid, "dilamar", NOW + timedelta(days=1)))
+        self.assertEqual(tracker.get(self.db, self.jid)["status"], "interview")
 
     def test_list_and_recap_escape_html(self):
         jid = tracker.record(self.db, {"url": "https://x/2", "title": "<b>DS</b>"}, status="disimpan")

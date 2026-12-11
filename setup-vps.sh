@@ -30,7 +30,7 @@ sudo ufw allow in on tailscale0
 sudo ufw --force enable
 
 echo "== 5/5 Services"
-sudo install -m 644 infobot.service hermes-gateway.service /etc/systemd/system/
+sudo install -m 644 systemd/infobot.service systemd/hermes-gateway.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now infobot.service
 if grep -qE '^TELEGRAM_BOT_TOKEN=' ~/.hermes/.env && grep -qE '^TELEGRAM_ALLOWED_USERS=' ~/.hermes/.env; then

@@ -76,7 +76,9 @@ def gemini_quota(env: dict):
 
 
 def _known(db, dedup_key: str) -> bool:
-    return db.execute("SELECT 1 FROM tasks WHERE dedup_key = ?", (dedup_key,)).fetchone() is not None
+    # work cancelled by the kill switch never ran, so it may be queued again
+    return db.execute("SELECT 1 FROM tasks WHERE dedup_key = ? AND status != 'cancelled'",
+                      (dedup_key,)).fetchone() is not None
 
 
 def job_candidates(state, now: datetime) -> list:

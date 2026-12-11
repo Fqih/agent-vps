@@ -33,6 +33,25 @@ class Main(unittest.TestCase):
         self.assertEqual(list(dest.glob("*/OK")), [])
         self.assertEqual((publish.call_args.args[1], publish.call_args.args[4]), ("alerts", "high"))
 
+    def test_failed_day_keeps_complete_backups_and_clears_old_marker(self):
+        dest = Path(tempfile.mkdtemp())
+        for day in range(1, 8):
+            (dest / f"2026-01-0{day}").mkdir()
+            (dest / f"2026-01-0{day}" / "OK").write_text("")
+        today = dest / backup.date.today().isoformat()
+        today.mkdir()
+        (today / "OK").write_text("")  # stale marker from an earlier run today
+        with mock.patch.object(backup, "DEST", dest), \
+                mock.patch.object(backup, "DBS", {"a": dest / "a.sqlite"}), \
+                mock.patch.object(backup, "snapshot", side_effect=OSError("disk full")), \
+                mock.patch.object(backup, "router_config", return_value=dest / "c"), \
+                mock.patch.object(backup, "open_webui", return_value=dest / "o"), \
+                mock.patch("digest.load_env", return_value={}), \
+                mock.patch("hub.notify.publish"), mock.patch("tg.send"):
+            self.assertEqual(backup.main(), 1)
+        self.assertFalse((today / "OK").exists())
+        self.assertEqual(len(list(dest.glob("2026-01-0*"))), 7)
+
 
 if __name__ == "__main__":
     unittest.main()

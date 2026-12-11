@@ -125,26 +125,34 @@ git commit -m "docs: add klip studio spec and plan"
 
 ## Task 7: Deploy to the VPS
 
-**Files:** VPS only.
+**Files:** VPS only. Do not assume paths: resolve them first (an earlier review found the tracked unit runs a different checkout than `~/agent-vps`).
 
-- [ ] **Step 1:** Compare before overwriting: `ssh agent-vps 'cd ~/agent-vps && git status --short && git branch --show-current'`; diff VPS `modelhub/server.py` against `feat/arka-brand`. Stop and ask if it differs.
-- [ ] **Step 2:** Push branch with `~/.local/bin/git-push-notify`, then on the VPS check out `feat/klip-studio`.
-- [ ] **Step 3:** Create the token without printing it: `ssh agent-vps 'grep -q KLIP_WORKER_TOKEN ~/.config/modelhub.env || printf "KLIP_WORKER_TOKEN=%s\n" "$(openssl rand -hex 32)" >> ~/.config/modelhub.env; chmod 600 ~/.config/modelhub.env'`.
-- [ ] **Step 4:** `ssh agent-vps 'cd ~/agent-vps && python3 -m unittest test_klip test_klip_http 2>&1 | tail -3 && sudo systemctl restart modelhub && sleep 2 && curl -s -o /dev/null -w "%{http_code}\n" localhost:8095/klip'` → tests OK, `200`.
-- [ ] **Step 5:** Smoke over tailnet: open `/klip` on the phone; banner says worker offline.
+- [ ] **Step 1:** Resolve the live service: `ssh agent-vps 'systemctl cat modelhub | grep -E "User=|WorkingDirectory=|EnvironmentFile=|ExecStart="; systemctl is-active modelhub'`. Use that working directory, user and environment file in every step below.
+- [ ] **Step 2:** Compare before overwriting: in that directory, `git status --short`, current branch and `diff` of `modelhub/server.py` against `feat/arka-brand`. Back up the directory. Stop and ask if it holds uncommitted work.
+- [ ] **Step 3:** Push `feat/klip-studio` with `~/.local/bin/git-push-notify`, then fetch and check it out in that directory.
+- [ ] **Step 4:** Create the token without printing it, in the unit's environment file: `grep -q '^KLIP_WORKER_TOKEN=' ENVFILE || printf 'KLIP_WORKER_TOKEN=%s\n' "$(openssl rand -hex 32)" >> ENVFILE; chmod 600 ENVFILE`.
+- [ ] **Step 5:** Test, then restart only if the tests passed: `set -o pipefail; python3 -m unittest test_klip test_klip_http && sudo systemctl restart modelhub`.
+- [ ] **Step 6:** Verify after restart: `curl -fsS -o /dev/null localhost:8095/klip`, `curl -fsS localhost:8095/api/klip/jobs` returns JSON, and a claim with the real token returns `{"task": null}` (token read from the env file inside the shell, never echoed) while a wrong token returns 401.
+- [ ] **Step 7:** Roll back (restore the backup and restart) if any check fails.
 
 ## Worker API contract (for Plan 2)
 
-All requests: `Authorization: Bearer <KLIP_WORKER_TOKEN>`; JSON bodies use `Content-Type: application/json`; **an empty body is rejected (413), so send `{}` for claim.**
+All requests: `Authorization: Bearer <KLIP_WORKER_TOKEN>`; JSON bodies are objects with `Content-Type: application/json` (empty body is rejected, send `{}` for claim; `NaN`/`Infinity` are rejected).
+
+**Lease.** `claim` returns `task.lease`. Every later write for that task must carry it (`"lease"` in JSON bodies, `X-Klip-Task` + `X-Klip-Lease` headers on uploads). A task requeued after 1800 s without progress gets a new lease; the old worker then gets 404 on everything. `progress` renews the claim, so send it at least every few minutes. A task cancelled because its clip was rejected, edited or regenerated also answers 404: stop and claim again.
 
 | Call | Body | Result |
 |---|---|---|
-| `POST /api/klip/worker/claim` | `{}` | `{"task": null}` or `{"task": {id, kind: process\|render\|regenerate, job_id, clip_id, payload...}}`; every call is a heartbeat |
-| `POST /api/klip/worker/tasks/<id>/progress` | `{stage: fetching\|transcribing\|analyzing\|rendering, progress: 0-1, title?}` | `{ok}`; 404 if task not active |
-| `POST /api/klip/worker/tasks/<id>/clips` | clip meta (`title, hook, caption, hashtags, lines[{id,text,start,end}], duration, clipspec`) | `201 {id}` |
-| `PUT /api/klip/worker/clips/<id>/files/<name>` | raw bytes, `Content-Length` required | `{bytes}`; names from `klip.FILES` |
-| `POST /api/klip/worker/tasks/<id>/complete` | `{clips: [{id, ...meta updates}]}` | `{ok}`; a process task needs each clip's `preview.mp4` uploaded first, clips without it are dropped, none left = job `failed: no_clips` |
-| `POST /api/klip/worker/tasks/<id>/fail` | `{code: [a-z0-9_]{1,40}, msg}` | `{ok}` |
+| `POST /api/klip/worker/claim` | `{}` | `{"task": null}` or `{"task": {id, lease, kind: process\|render\|regenerate, job_id, clip_id, attempt, payload, job, clip?}}`; every call is a heartbeat |
+| `POST /api/klip/worker/tasks/<id>/progress` | `{lease, stage: fetching\|transcribing\|analyzing\|rendering, progress: 0-1, title?}` | `{ok}`; 404 if not active or wrong lease |
+| `POST /api/klip/worker/tasks/<id>/clips` | `{lease, title, hook, caption, hashtags, lines[{id,text,start,end}], duration, clipspec}` (process tasks only) | `201 {id}` |
+| `PUT /api/klip/worker/clips/<id>/files/<name>` | raw bytes, `Content-Length` required, headers `X-Klip-Task`, `X-Klip-Lease` | `{bytes}`; names from `klip.FILES`; 409 if the claim vanished mid-upload |
+| `POST /api/klip/worker/tasks/<id>/complete` | `{lease, clips: [{id, ...meta}]}` | `{ok}` |
+| `POST /api/klip/worker/tasks/<id>/fail` | `{lease, code: [a-z0-9_]{1,40}, msg}` | `{ok}` |
+
+Completion rules: a **process** task keeps only clips whose `preview.mp4` was uploaded (none left = job `failed: no_clips`). A **render** task for an edit must upload a new `preview.mp4` and return the updated `clipspec` for its own clip; a **final** render must upload `final.mp4`; a **regenerate** task must upload a new `preview.mp4`. Missing output marks the clip `render_failed` (the owner can retry). A render or regenerate task can only update its own clip. Edit and regenerate clear the clip's published files, so the owner never sees video that does not match the text.
+
+Browser extras: `POST /api/klip/jobs/<id>/retry` requeues a failed job.
 
 ## Self-review
 

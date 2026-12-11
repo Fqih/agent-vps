@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Klip Studio</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/hub.css">
+<style>
+.klip { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.panel { display: grid; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.row3 { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.banner { padding: 10px 14px; border-radius: 10px; background: var(--warn-soft); border: 1px solid var(--warn); font-size: 14px; }
+.job-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; justify-content: space-between; }
+.job-head h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.pill { font: 600 11px var(--mono); padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+.pill.bad { background: var(--danger-soft); color: var(--danger); } .pill.ok { background: var(--good-soft); color: var(--good); }
+.bar-track { height: 6px; background: var(--sunk); border-radius: 6px; overflow: hidden; }
+.bar-fill { height: 100%; background: var(--accent); transition: width .3s; }
+.clips { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.clip { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; align-content: start; }
+.clip video { width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 8px; }
+.clip textarea { width: 100%; box-sizing: border-box; font: 13px var(--sans); }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.btns button, .btns a { font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--ink); cursor: pointer; text-decoration: none; }
+.btns .go { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btns .no { color: var(--danger); }
+.err { color: var(--danger); font-size: 13px; } .muted { color: var(--muted); font-size: 13px; }
+.lines { display: grid; gap: 4px; max-height: 180px; overflow: auto; }
+</style>
+</head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26">Klip Studio</a>
+  <nav class="navlinks"><a href="/">Katalog</a><a href="/studio">Studio</a><a href="/klip">Klip</a></nav>
+</div></header>
+<main class="klip">
+  <div id="banner" class="banner" hidden></div>
+  <form class="panel" id="new">
+    <h2>Klip baru dari YouTube</h2>
+    <label class="field">Link video <input id="url" type="url" required maxlength="300" placeholder="https://www.youtube.com/watch?v=..."></label>
+    <div class="row3">
+      <label class="field">Jumlah klip <input id="count" type="number" min="1" max="20" value="8"></label>
+      <label class="field">Durasi min (detik) <input id="min_s" type="number" min="10" max="120" value="30"></label>
+      <label class="field">Durasi maks (detik) <input id="max_s" type="number" min="15" max="180" value="60"></label>
+      <label class="field">Gaya subtitle <select id="preset"><option value="karaoke_bold">Karaoke tebal</option><option value="pop_word">Pop per kata</option></select></label>
+    </div>
+    <label class="field">Sumber dan izin <input id="rights" required minlength="3" maxlength="500" placeholder="mis. kanal sendiri / izin tertulis dari pemilik"></label>
+    <p class="muted">Mengunduh video YouTube melanggar ToS YouTube dan memposting ulang konten orang lain berisiko klaim hak cipta. Risiko ditanggung pemilik.</p>
+    <div class="btns"><button class="go" type="submit">Mulai</button></div>
+    <p id="formerr" class="err" role="alert"></p>
+  </form>
+  <section id="jobs" class="klip" style="padding:0"></section>
+</main>
+<script src="/klip.js"></script>
+</body>
+</html>

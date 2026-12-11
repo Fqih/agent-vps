@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from digest import load_env, model_config
-from modelhub import arka, keys, owui, rank, store, studio
+from modelhub import arka, keys, klip_routes, owui, rank, store, studio
 from modelhub.guard import find_secrets
 
 log = logging.getLogger("modelhub")
@@ -34,6 +34,7 @@ PAGES = {  # fixed whitelist; nothing else on disk is served
     "/try.js": ("try.js", "text/javascript; charset=utf-8"), "/try.css": ("try.css", "text/css; charset=utf-8"),
     "/studio": ("studio.html", "text/html; charset=utf-8"), "/studio.js": ("studio.js", "text/javascript; charset=utf-8"),
     "/studio-code.js": ("studio-code.js", "text/javascript; charset=utf-8"),
+    "/klip": ("klip.html", "text/html; charset=utf-8"), "/klip.js": ("klip.js", "text/javascript; charset=utf-8"),
 }
 CACHE_SECONDS = 300
 MAX_BODY = 200_000
@@ -220,6 +221,8 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(size))
 
     def do_GET(self):
+        if klip_routes.owns(self.path):
+            return klip_routes.handle(self, "GET")
         path = self.path.split("?", 1)[0]
         if path in PAGES:
             name, kind = PAGES[path]
@@ -244,7 +247,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(502, {"error": f"9Router tidak bisa dihubungi: {err}"})
         self.send_json(404, {"error": "not found"})
 
+    def do_PUT(self):
+        if klip_routes.owns(self.path):
+            return klip_routes.handle(self, "PUT")
+        self.send_json(404, {"error": "not found"})
+
     def do_POST(self):
+        if klip_routes.owns(self.path):
+            return klip_routes.handle(self, "POST")
         if self.path == "/v1/chat/completions":  # bearer-key API, so no Host check (no cookies to ride on)
             return self.arka_chat()
         if self.path not in ("/api/chat", "/api/favorites", "/api/keys", "/api/recheck", "/api/studio/image"):
@@ -422,6 +432,8 @@ def main() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     server.daemon_threads = True
     server.cfg = model_config(load_env())
+    klip_routes.configure()
+    threading.Thread(target=klip_routes.cleanup_loop, daemon=True).start()
     if os.environ.get("OWUI_API_KEY"):
         threading.Thread(target=install_guard, args=(os.environ["OWUI_API_KEY"],), daemon=True).start()
     log.info("model hub on 127.0.0.1:%d", PORT)

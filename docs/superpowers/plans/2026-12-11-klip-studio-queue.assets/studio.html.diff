@@ -1,0 +1,4 @@
+107c107
+<     <nav class="navlinks"><a href="/">Katalog</a><a href="/try">Sandbox</a><a href="/docs">Docs &amp; API key</a></nav>
+---
+>     <nav class="navlinks"><a href="/">Katalog</a><a href="/try">Sandbox</a><a href="/klip">Klip</a><a href="/docs">Docs &amp; API key</a></nav>

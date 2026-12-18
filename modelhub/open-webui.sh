@@ -3,7 +3,7 @@
 # Talks to 9Router on 127.0.0.1:20128; reachable over Tailscale only (tailscale serve, never funnel).
 # ~/.config/open-webui.env (600) holds OPENAI_API_BASE_URL and OPENAI_API_KEY (the 9Router key).
 set -euo pipefail
-TAG="${1:-v0.13.5}"
+TAG="${1:-v0.14.2}"
 HERE="$(dirname "$(readlink -f "$0")")"
 # Arka icons over Open WebUI's (allowed for <=50 users, see docs.openwebui.com/license); copied to /static at start
 BRAND=(-v "$HERE/brand/favicon.png:/app/build/favicon.png:ro")

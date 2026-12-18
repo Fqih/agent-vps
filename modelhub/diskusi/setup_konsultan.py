@@ -21,7 +21,7 @@ FUNCTION = {
     "id": FID,
     "name": "Arka Konsultan",
     "content": open(sys.argv[1]).read(),
-    "meta": {"description": "Panel Claude, GPT, Gemini: brainstorming ide, /dokumen (BRD, PRD, arsitektur, tasks ke repo), /desain (prototipe)"},
+    "meta": {"description": "Panel Claude, GPT, DeepSeek: brainstorming ide, /dokumen (BRD, PRD, arsitektur, tasks ke repo), /desain (prototipe)"},
 }
 
 

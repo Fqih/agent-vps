@@ -94,7 +94,7 @@ DOCS = [
         "komponen dan alirannya (diagram mermaid), stack beserta alasan, model "
         "data, kontrak API/antarmuka, struktur folder, keamanan, konfigurasi/env, deployment, strategi testing."
     )),
-    ("docs/RISKS.md", "Gemini", (
+    ("docs/RISKS.md", "DeepSeek", (
         "risiko teknis, produk, dan keamanan (dampak, kemungkinan, mitigasi), asumsi "
         "yang belum divalidasi, pertanyaan terbuka untuk Faqih."
     )),
@@ -112,7 +112,7 @@ DOCS = [
         "tulis tes dulu, jangan menambah fitur di luar PRD, centang task di TASKS.md setelah selesai, tanya "
         "kalau ada yang ambigu)."
     )),
-    ("README.md", "Gemini", (
+    ("README.md", "DeepSeek", (
         "apa proyek ini, status (tahap perencanaan), cara mulai dengan agent coding "
         "(clone, buka Claude Code/opencode, minta kerjakan task pertama), daftar dokumen."
     )),
@@ -201,7 +201,7 @@ class Pipe:
         PARTICIPANTS: str = Field(
             default="Claude=cc/claude-sonnet-5-5|arsitek teknis (desain sistem, stack, kelayakan),"
             "GPT=cx/gpt-6.2-sol|product manager (masalah user, MVP, prioritas),"
-            "Gemini=ag/gemini-3.8-flash-tiered;ds/deepseek-v4-pro;cbai/glm-5.2|devil's advocate (risiko, alternatif, ide yang lebih "
+            "DeepSeek=ds/deepseek-v4-pro;cbai/glm-5.2|devil's advocate (risiko, alternatif, ide yang lebih "
             "sederhana)",
             description="Nama=model_id[;cadangan]|peran, dipisah koma, urutan giliran bicara",
         )
@@ -209,7 +209,7 @@ class Pipe:
         SUMMARIZER: str = Field(default="Claude", description="Nama peserta yang menulis kesimpulan")
         DESIGNER: str = Field(default="Claude", description="Nama peserta yang membuat prototipe")
         DESIGN_FALLBACK: str = Field(default="cx/gpt-6.2-sol", description="Kalau model desainer gagal")
-        TASK_MODEL: str = Field(default="ag/gemini-3.8-flash-tiered;ds/deepseek-v4-flash", description="Judul/tag chat")
+        TASK_MODEL: str = Field(default="ds/deepseek-v4-flash;cx/gpt-6.2-sol", description="Judul/tag chat")
         GITHUB_TOKEN: str = Field(default="", description="Fine-grained PAT: Administration + Contents write")
         TG_TOKEN: str = Field(default="")
         TG_CHAT: str = Field(default="")
